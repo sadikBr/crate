@@ -5,13 +5,21 @@
 Crate plays a folder of music. The folder you point it at is your library, and every folder inside it is a sub-library: picking one lists the audio directly in it, then everything in its own sub-libraries, depth first. Playing a track queues the rest of what the list shows, so picking an artist plays all their albums, and picking an album plays only that one.
 
 - Plays mp3, flac, ogg, opus, m4a, aac, wav, aiff, wma, ape, wv, and more, through Qt Multimedia's FFmpeg backend.
-- Shows album art: a `cover`, `folder` or `front` picture beside the tracks (or in an `Artwork`, `Scans` or `Covers` folder), shared with an album's disc folders, or the picture inside the file. Each library shows its cover over a blur of it, and the bar shows the playing track's.
-- Shows how long each track is, and each library in all, measured with `ffprobe` (part of ffmpeg) a few files at a time in the background, starting with the library on screen. Lengths are cached in `~/.cache/crate/durations.tsv` and measured again only when a file changes.
+- Picks up where you left off: the queue, the track and the place in it, and the library you had open come back on launch, paused.
+- Reads each track's tags with `ffprobe` (part of ffmpeg): the list shows "Signal" by Aurora Lane rather than `03-signal.flac`, and albums play in their track order, disc by disc. Tags and lengths are read a few files at a time in the background, cached in `~/.cache/crate/tracks.tsv`, and read again only when a file changes.
+- Up Next (U) shows the queue. Any track or library can be queued to play next (Shift+A) or at the end (A); queued tracks can be removed (Delete) or jumped to (Enter).
+- `/` searches the whole library, by title, artist, album or folder, with results grouped by the folder they're in.
+- L, or clicking the playing track's cover or title, goes to it in the library.
+- Right-click a track or library (or press Menu) to play it, queue it, open its folder in the file manager, or copy its path.
+- Volume leveling with ReplayGain tags (and Opus's R128 ones), by track or by album (G). The next track is loaded before the playing one ends, so albums play through with no gap.
+- A sleep timer (T): 15, 30, 45 or 60 minutes, fading the music out, or the end of the current track.
+- A mini player (Ctrl+M): just the cover, the track and the controls, in a small window.
+- Shows album art: a `cover`, `folder` or `front` picture beside the tracks (or in an `Artwork`, `Scans` or `Covers` folder), shared with an album's disc folders, or the picture inside the file.
 - Natural order, so `2 Song` comes before `10 Song`. Hidden files are skipped, and folders with no audio anywhere below them (artwork, scans) stay out of the tree.
 - Watches the library, so music copied in appears without a rescan.
 - Shows up as an MPRIS player, so the media keys, `playerctl`, and the Omarchy shell's media widget control it.
-- Remembers the library folder, volume, shuffle and repeat in `~/.config/crate/crate.conf`.
-- Follows the Omarchy theme and language live.
+- Remembers the library folder, volume, shuffle, repeat and leveling in `~/.config/crate/crate.conf`, and the session beside it in `session.json`.
+- Follows the Omarchy theme, language and text size (`omarchy display text size`) live.
 
 `crate ~/Music` opens a folder as the library from the command line.
 
@@ -21,18 +29,27 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 | --- | --- |
 | Space | Play or pause |
 | Play / Shuffle buttons | Play the whole selected library, in order or shuffled |
-| Enter | Play the selected track, or the whole selected library |
+| Enter | Play the selected track, the whole selected library, or the selected track in Up Next |
 | N / P | Next or previous track (P starts the track over after 3 seconds) |
 | ← / → | Seek 5 seconds in the tracks; fold or unfold in the library tree |
 | Shift ← / → | Seek 30 seconds |
 | ↑ / ↓, PgUp / PgDn, Home / End | Move through the list |
-| Tab | Switch between the libraries and the tracks |
-| / or Ctrl+F | Search this library (every word must match the name or its folders) |
+| Tab | Move between the libraries, the tracks and Up Next |
+| / or Ctrl+F | Search the whole library |
 | Escape | Clear the search, or dismiss a message |
+| L | Show the playing track in the library |
+| U | Show or hide Up Next |
+| A | Add the selected track or library to the queue |
+| Shift+A | Play the selected track or library next |
+| Delete | Remove the selected track from Up Next |
+| Menu or Shift+F10 | More actions for the selected row |
 | S | Shuffle |
 | R | Repeat: off, the library, or this track |
+| G | Volume leveling: off, by track, or by album |
+| T | Sleep timer: 15, 30, 45, 60 minutes, the end of this track, or off |
 | + / − | Volume up or down |
 | M | Mute |
+| Ctrl+M | Mini player |
 | O | Choose the library folder |
 | F5 | Look for new music |
 | ? or F1 | Show the shortcuts |
@@ -46,4 +63,4 @@ bin/test                               # build, then run the tests offscreen
 cmake --install build --prefix ~/.local  # put it in the app launcher
 ```
 
-Needs Qt 6 (base, declarative, multimedia, svg, wayland), CMake and a C++17 compiler, all part of Omarchy.
+Needs Qt 6 (base, declarative, multimedia, svg, wayland), ffmpeg, CMake and a C++17 compiler, all part of Omarchy.

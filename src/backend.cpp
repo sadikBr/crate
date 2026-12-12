@@ -1,22 +1,33 @@
 #include "backend.h"
 
 #include <QAudioOutput>
+#include <QClipboard>
 #include <QCoreApplication>
-#include <QFile>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
 #include <QRandomGenerator>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtAudio>
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cmath>
 
-#include "durations.h"
 #include "folderpicker.h"
+#include "trackinfo.h"
 
 namespace {
 QString settingsFile(const QString &given) {
@@ -27,6 +38,18 @@ QString settingsFile(const QString &given) {
 
 // Pressing Previous this far into a track starts it over instead.
 constexpr qint64 restartAfter = 3000;
+// The next track is loaded this long before the playing one ends.
+constexpr qint64 preloadBefore = 15000;
+// How long the sleep timer takes to fade the music out.
+constexpr int fadeLength = 8000;
+const QList<int> sleepSteps{0, 15, 30, 45, 60, -1};
+
+QStringList toStrings(const QJsonValue &value) {
+    QStringList strings;
+    for (const QJsonValue &item : value.toArray())
+        strings << item.toString();
+    return strings;
+}
 } // namespace
 
 Backend::Backend(const Options &options, QObject *parent)
@@ -35,31 +58,61 @@ Backend::Backend(const Options &options, QObject *parent)
       m_artDirectory(!options.artDirectory.isEmpty()
                          ? options.artDirectory
                          : QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/crate") {
+    m_sessionFile = QFileInfo(m_settings.fileName()).absolutePath() + "/session.json";
     m_volume = std::clamp(m_settings.value("volume", 0.8).toDouble(), 0.0, 1.0);
     m_shuffle = m_settings.value("shuffle", false).toBool();
     m_repeat = std::clamp(m_settings.value("repeat", int(RepeatOff)).toInt(), int(RepeatOff), int(RepeatOne));
-
-    connect(&m_scan, &QFutureWatcher<ScanResult>::finished, this, &Backend::scanFinished);
+    m_gain = std::clamp(m_settings.value("replayGain", int(GainOff)).toInt(), int(GainOff), int(GainAlbum));
 
     const QString cache = !options.cacheDirectory.isEmpty()
                               ? options.cacheDirectory
                               : QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/crate";
-    m_durations = new Durations(options.ffprobe, cache + "/durations.tsv", this);
-    m_tracks.setDurations(m_durations);
-    m_totalSoon.setSingleShot(true);
-    m_totalSoon.setInterval(150);
-    connect(&m_totalSoon, &QTimer::timeout, this, &Backend::updateTotal);
-    connect(m_durations, &Durations::known, this, [this] {
+    m_info = new TrackInfo(options.ffprobe, cache + "/tracks.tsv", this);
+    m_tracks.setInfo(m_info);
+    m_upNext = new QueueModel(&m_queue, m_info, this);
+    connect(m_info, &TrackInfo::known, this, [this](const QString &path) {
         if (m_selectedDuration < 0 && !m_totalSoon.isActive())
             m_totalSoon.start();
+        // The playing track's title and gain, now that its tags are in.
+        if (path == m_queue.current()) {
+            emit currentChanged();
+            applyVolume();
+        }
     });
-    connect(m_durations, &Durations::missingTool, this, [this] { setProblem("ffprobe-missing"); });
+    connect(m_info, &TrackInfo::missingTool, this, [this] { setProblem("ffprobe-missing"); });
+
+    connect(&m_scan, &QFutureWatcher<ScanResult>::finished, this, &Backend::scanFinished);
 
     // A burst of changes (a whole album copied in) rescans once it settles.
     m_rescanSoon.setSingleShot(true);
     m_rescanSoon.setInterval(750);
     connect(&m_rescanSoon, &QTimer::timeout, this, &Backend::rescan);
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_rescanSoon.start(); });
+
+    m_totalSoon.setSingleShot(true);
+    m_totalSoon.setInterval(150);
+    connect(&m_totalSoon, &QTimer::timeout, this, &Backend::updateTotal);
+
+    m_saveSoon.setSingleShot(true);
+    m_saveSoon.setInterval(1500);
+    connect(&m_saveSoon, &QTimer::timeout, this, &Backend::saveSession);
+
+    m_sleep.setSingleShot(true);
+    connect(&m_sleep, &QTimer::timeout, this, &Backend::sleepNow);
+    m_fade.setDuration(fadeLength);
+    m_fade.setStartValue(1.0);
+    m_fade.setEndValue(0.0);
+    connect(&m_fade, &QVariantAnimation::valueChanged, this, [this](const QVariant &value) {
+        m_fadeLevel = value.toDouble();
+        applyVolume();
+    });
+    connect(&m_fade, &QVariantAnimation::finished, this, [this] {
+        pause();
+        m_fadeLevel = 1.0;
+        applyVolume();
+        setSleep(0);
+        emit notice("slept", 0);
+    });
 
     if (m_picker) {
         connect(m_picker, &FolderPicker::folderSelected, this,
@@ -68,15 +121,61 @@ Backend::Backend(const Options &options, QObject *parent)
                 [this](const QString &message) { setProblem("picker-failed", message); });
     }
 
+    loadSession();
     const QString saved = m_settings.value("library").toString();
     if (!saved.isEmpty())
         openLibrary(saved);
 }
 
 Backend::~Backend() {
+    saveSession();
     m_scan.waitForFinished();
     if (!m_embeddedArt.isEmpty())
         QFile::remove(m_embeddedArt);
+}
+
+QString Backend::libraryName() const {
+    return QFileInfo(m_libraryPath).fileName();
+}
+
+QString Backend::selectedName() const {
+    const int node = m_libraries.nodeAt(m_selected);
+    return node >= 0 ? m_libraries.tree()[node].name : QString();
+}
+
+int Backend::selectedTotal() const {
+    const int node = m_libraries.nodeAt(m_selected);
+    return node >= 0 ? m_libraries.tree()[node].total : 0;
+}
+
+QStringList Backend::selectedTrail() const {
+    QStringList trail;
+    const LibraryTree &tree = m_libraries.tree();
+    for (int node = m_libraries.nodeAt(m_selected); node >= 0 && tree[node].parent >= 0; node = tree[node].parent)
+        trail.prepend(tree[tree[node].parent].name);
+    return trail;
+}
+
+int Backend::selectedChildren() const {
+    const int node = m_libraries.nodeAt(m_selected);
+    return node >= 0 ? int(m_libraries.tree()[node].children.size()) : 0;
+}
+
+QString Backend::currentTitle() const {
+    if (m_queue.isEmpty())
+        return {};
+    if (!m_title.isEmpty())
+        return m_title;
+    const QString tagged = m_info->tags(m_queue.current()).title;
+    return tagged.isEmpty() ? TrackModel::titleOf(m_queue.current()) : tagged;
+}
+
+QString Backend::currentArtist() const {
+    return !m_artist.isEmpty() || m_queue.isEmpty() ? m_artist : m_info->tags(m_queue.current()).artist;
+}
+
+QString Backend::currentAlbum() const {
+    return !m_album.isEmpty() || m_queue.isEmpty() ? m_album : m_info->tags(m_queue.current()).album;
 }
 
 QString Backend::artUrl() const {
@@ -115,35 +214,6 @@ void Backend::showEmbeddedArt(const QImage &image) {
         QFile::remove(old);
 }
 
-QString Backend::selectedName() const {
-    const int node = m_libraries.nodeAt(m_selected);
-    return node >= 0 ? m_libraries.tree()[node].name : QString();
-}
-
-int Backend::selectedTotal() const {
-    const int node = m_libraries.nodeAt(m_selected);
-    return node >= 0 ? m_libraries.tree()[node].total : 0;
-}
-
-QStringList Backend::selectedTrail() const {
-    QStringList trail;
-    const LibraryTree &tree = m_libraries.tree();
-    for (int node = m_libraries.nodeAt(m_selected); node >= 0 && tree[node].parent >= 0; node = tree[node].parent)
-        trail.prepend(tree[tree[node].parent].name);
-    return trail;
-}
-
-int Backend::selectedChildren() const {
-    const int node = m_libraries.nodeAt(m_selected);
-    return node >= 0 ? int(m_libraries.tree()[node].children.size()) : 0;
-}
-
-QString Backend::currentTitle() const {
-    if (!m_title.isEmpty())
-        return m_title;
-    return m_queue.isEmpty() ? QString() : TrackModel::titleOf(m_queue.current());
-}
-
 // The library
 
 void Backend::openLibrary(const QString &path) {
@@ -155,10 +225,13 @@ void Backend::openLibrary(const QString &path) {
         return;
     }
     const bool other = clean != m_libraryPath;
+    if (other && !m_libraryPath.isEmpty())
+        m_sessionPending = false;
     m_libraryPath = clean;
     m_settings.setValue("library", clean);
     if (other) {
-        // A different library starts with only its root open and selected.
+        // A different library starts with only its root open and selected;
+        // only the first, at launch, resumes the session.
         m_libraries.setTree({});
         m_tracks.setTracks({}, {});
         m_selected = -1;
@@ -205,11 +278,18 @@ void Backend::scanFinished() {
         setProblem(QFileInfo(result.root).exists() ? "unreadable-library" : "missing-library", result.root);
         m_libraries.setTree({});
     } else {
-        const int oldNode = m_libraries.nodeAt(m_selected);
-        const QString selectedPath = oldNode >= 0 ? m_libraries.tree()[oldNode].path : QString();
-        m_libraries.setTree(result.tree, m_libraries.expandedPaths());
         // The selection follows its folder through a rescan, or falls back
-        // to the root when the folder went away.
+        // to the root when the folder went away; a resumed session puts
+        // back what was open and selected.
+        const int oldNode = m_libraries.nodeAt(m_selected);
+        QString selectedPath = oldNode >= 0 ? m_libraries.tree()[oldNode].path : QString();
+        QSet<QString> expanded = m_libraries.expandedPaths();
+        if (m_sessionPending) {
+            selectedPath = m_sessionSelected;
+            expanded = QSet<QString>(m_sessionExpanded.begin(), m_sessionExpanded.end());
+            m_sessionPending = false;
+        }
+        m_libraries.setTree(result.tree, expanded);
         const int row = selectedPath.isEmpty() ? 0 : m_libraries.rowOfPath(selectedPath);
         m_selected = std::max(row, 0);
     }
@@ -236,16 +316,23 @@ void Backend::showSelectedTracks() {
     }
     if (node < 0) {
         m_tracks.setTracks({}, {});
-    } else {
-        const QStringList paths = Library::tracks(m_libraries.tree(), node);
+    } else if (m_filter.isEmpty()) {
+        const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), node), m_info);
+        m_tracks.setFilter({});
         m_tracks.setTracks(m_libraries.tree()[node].path, paths);
-        m_durations->request(paths);
+        m_info->request(paths);
+    } else {
+        // A search looks through the whole library.
+        const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), 0), m_info);
+        m_tracks.setTracks(m_libraries.tree()[0].path, paths);
+        m_tracks.setFilter(m_filter);
+        m_info->request(paths);
     }
     updateTotal();
 }
 
 void Backend::updateTotal() {
-    const qint64 total = m_tracks.totalDuration();
+    const qint64 total = m_filter.isEmpty() ? m_tracks.totalDuration() : -1;
     if (total == m_selectedDuration)
         return;
     m_selectedDuration = total;
@@ -256,16 +343,16 @@ void Backend::selectLibrary(int row) {
     if (m_libraries.rowCount() == 0)
         return;
     row = std::clamp(row, 0, m_libraries.rowCount() - 1);
-    if (row == m_selected)
+    if (row == m_selected && m_filter.isEmpty())
         return;
     m_selected = row;
     if (!m_filter.isEmpty()) {
         m_filter.clear();
-        m_tracks.setFilter({});
         emit filterChanged();
     }
     emit selectedLibraryChanged();
     showSelectedTracks();
+    m_saveSoon.start();
 }
 
 // Rows above the selection come and go as folders open and close, so the
@@ -286,26 +373,53 @@ void Backend::expandLibrary(int row) {
     const int node = m_libraries.nodeAt(m_selected);
     if (m_libraries.expand(row))
         reselect(node);
+    m_saveSoon.start();
 }
 
 void Backend::collapseLibrary(int row) {
     const int node = m_libraries.nodeAt(m_selected);
     if (m_libraries.collapse(row))
         reselect(node);
+    m_saveSoon.start();
 }
 
 void Backend::toggleLibrary(int row) {
-    if (m_libraries.data(m_libraries.index(row), LibraryModel::ExpandedRole).toBool())
+    if (m_libraries.isExpanded(row))
         collapseLibrary(row);
     else
         expandLibrary(row);
 }
 
+void Backend::revealCurrent() {
+    revealPath(m_queue.current());
+}
+
+void Backend::revealPath(const QString &path) {
+    if (path.isEmpty() || m_libraries.rowCount() == 0)
+        return;
+    const int node = m_libraries.nodeOfFolder(QFileInfo(path).absolutePath());
+    if (node < 0)
+        return;
+    const int row = m_libraries.reveal(node);
+    if (!m_filter.isEmpty()) {
+        m_filter.clear();
+        emit filterChanged();
+    }
+    m_selected = row;
+    emit selectedLibraryChanged();
+    showSelectedTracks();
+    emit revealed(path);
+}
+
 void Backend::setFilter(const QString &filter) {
     if (filter == m_filter)
         return;
+    const bool wasSearching = !m_filter.isEmpty();
     m_filter = filter;
-    m_tracks.setFilter(filter);
+    if (filter.isEmpty() || !wasSearching)
+        showSelectedTracks();
+    else
+        m_tracks.setFilter(filter);
     emit filterChanged();
 }
 
@@ -330,73 +444,204 @@ void Backend::shuffleAll() {
     playAll();
 }
 
+void Backend::playLibrary(int row, bool shuffled) {
+    const int node = m_libraries.nodeAt(row);
+    const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), node), m_info);
+    if (paths.isEmpty())
+        return;
+    if (shuffled)
+        setShuffle(true);
+    m_queue.set(paths, m_shuffle ? int(QRandomGenerator::global()->bounded(int(paths.size()))) : 0, m_shuffle);
+    startCurrent();
+}
+
+void Backend::queueLibrary(int row, bool next) {
+    const int node = m_libraries.nodeAt(row);
+    const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), node), m_info);
+    if (paths.isEmpty())
+        return;
+    const bool wasEmpty = m_queue.isEmpty();
+    if (next) {
+        // Each goes right after the playing track, so the last goes in first.
+        for (auto it = paths.rbegin(); it != paths.rend(); ++it)
+            m_queue.playNext(*it);
+    } else {
+        for (const QString &path : paths)
+            m_queue.append(path);
+    }
+    if (wasEmpty)
+        cue(0);
+    queueChanged();
+    emit notice(next ? "play-next" : "queued", int(paths.size()));
+}
+
+void Backend::queueTrack(int row, bool next) {
+    const QString path = m_tracks.pathAt(row);
+    if (path.isEmpty())
+        return;
+    const bool wasEmpty = m_queue.isEmpty();
+    if (next)
+        m_queue.playNext(path);
+    else
+        m_queue.append(path);
+    if (wasEmpty)
+        cue(0);
+    queueChanged();
+    emit notice(next ? "play-next" : "queued", 1);
+}
+
+void Backend::playFromQueue(int row) {
+    if (m_queue.jump(m_queue.position() + row))
+        startCurrent();
+}
+
+void Backend::removeFromQueue(int row) {
+    if (m_queue.remove(m_queue.position() + row))
+        queueChanged();
+}
+
+void Backend::queueChanged() {
+    m_upNext->refresh();
+    emit currentChanged();
+    m_saveSoon.start();
+}
+
+QMediaPlayer *Backend::makePlayer() {
+    auto *player = new QMediaPlayer(this);
+    player->setAudioOutput(new QAudioOutput(player));
+
+    // Two players take turns, so each answers only while it is the one
+    // playing; the other is loading the next track.
+    connect(player, &QMediaPlayer::positionChanged, this, [this, player](qint64 position) {
+        if (player != m_player)
+            return;
+        m_position = position;
+        emit positionChanged();
+        if (m_duration > 0 && m_duration - position < preloadBefore)
+            prepareNext();
+    });
+    connect(player, &QMediaPlayer::durationChanged, this, [this, player](qint64 duration) {
+        if (player != m_player)
+            return;
+        m_duration = duration;
+        m_info->learn(m_loadedPath, duration);
+        emit durationChanged();
+    });
+    connect(player, &QMediaPlayer::mediaStatusChanged, this, [this, player](QMediaPlayer::MediaStatus status) {
+        if (player != m_player)
+            return;
+        if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) && m_seekOnLoad > 0) {
+            player->setPosition(m_seekOnLoad);
+            m_seekOnLoad = 0;
+        }
+        if (status == QMediaPlayer::EndOfMedia)
+            trackFinished();
+    });
+    connect(player, &QMediaPlayer::metaDataChanged, this, [this, player] {
+        if (player == m_player)
+            readMetaData();
+    });
+    connect(player, &QMediaPlayer::errorOccurred, this,
+            [this, player](QMediaPlayer::Error error, const QString &message) {
+                if (error == QMediaPlayer::NoError)
+                    return;
+                if (player != m_player) {
+                    // The next track couldn't load ahead; it's tried again
+                    // the ordinary way when its turn comes.
+                    m_nextPath.clear();
+                    return;
+                }
+                setProblem("play-failed",
+                           QFileInfo(m_queue.current()).fileName() + (message.isEmpty() ? "" : " — " + message));
+                setPlaying(false);
+            });
+    return player;
+}
+
 void Backend::ensurePlayer() {
     // Made on the first play, not at launch: Qt Multimedia's FFmpeg backend
     // probes the GPU's decoders when the first player is created, which
     // would slow every launch.
-    if (m_player || !m_audio)
-        return;
-    m_output = new QAudioOutput(this);
-    m_player = new QMediaPlayer(this);
-    m_player->setAudioOutput(m_output);
-    applyVolume();
-
-    connect(m_player, &QMediaPlayer::positionChanged, this, [this](qint64 position) {
-        m_position = position;
-        emit positionChanged();
-    });
-    connect(m_player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
-        m_duration = duration;
-        m_durations->learn(m_queue.current(), duration);
-        emit durationChanged();
-    });
-    connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
-        if (status == QMediaPlayer::EndOfMedia)
-            trackFinished();
-    });
-    connect(m_player, &QMediaPlayer::metaDataChanged, this, [this] {
-        const QMediaMetaData data = m_player->metaData();
-        m_title = data.stringValue(QMediaMetaData::Title).trimmed();
-        m_artist = data.stringValue(QMediaMetaData::ContributingArtist).trimmed();
-        if (m_artist.isEmpty())
-            m_artist = data.stringValue(QMediaMetaData::AlbumArtist).trimmed();
-        m_album = data.stringValue(QMediaMetaData::AlbumTitle).trimmed();
-        // A picture beside the music wins; the one inside the file is for
-        // music kept without one.
-        if (m_art.isEmpty() || m_art == m_embeddedArt) {
-            showEmbeddedArt(data.value(QMediaMetaData::CoverArtImage).value<QImage>());
-        }
-        emit currentChanged();
-    });
-    connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error error, const QString &message) {
-        if (error == QMediaPlayer::NoError)
-            return;
-        setProblem("play-failed", QFileInfo(m_queue.current()).fileName() + (message.isEmpty() ? "" : " — " + message));
-        setPlaying(false);
-    });
+    if (!m_player && m_audio)
+        m_player = makePlayer();
 }
 
-void Backend::startCurrent() {
+void Backend::readMetaData() {
+    const QMediaMetaData data = m_player->metaData();
+    m_title = data.stringValue(QMediaMetaData::Title).trimmed();
+    m_artist = data.stringValue(QMediaMetaData::ContributingArtist).trimmed();
+    if (m_artist.isEmpty())
+        m_artist = data.stringValue(QMediaMetaData::AlbumArtist).trimmed();
+    m_album = data.stringValue(QMediaMetaData::AlbumTitle).trimmed();
+    // A picture beside the music wins; the one inside the file is for music
+    // kept without one.
+    if (m_art.isEmpty() || m_art == m_embeddedArt)
+        showEmbeddedArt(data.value(QMediaMetaData::CoverArtImage).value<QImage>());
+    emit currentChanged();
+}
+
+void Backend::prepareNext() {
+    if (!m_player || m_repeat == RepeatOne)
+        return;
+    const QString next = m_queue.peekNext(m_repeat == RepeatAll);
+    if (next.isEmpty() || next == m_nextPath || next == m_loadedPath)
+        return;
+    if (!m_nextPlayer)
+        m_nextPlayer = makePlayer();
+    m_nextPath = next;
+    m_nextPlayer->setSource(QUrl::fromLocalFile(next));
+    applyVolume();
+}
+
+// Shows the current track without loading it: what a resumed session, or a
+// queue that was empty, starts from.
+void Backend::cue(qint64 from) {
     m_title.clear();
     m_artist.clear();
     m_album.clear();
-    m_position = 0;
-    m_duration = 0;
+    m_loadedPath.clear();
+    m_position = from;
+    m_seekOnLoad = from;
+    m_duration = std::max<qint64>(0, m_info->duration(m_queue.current()));
     if (m_problem == "play-failed")
         clearProblem();
+    setArt(m_queue.isEmpty() ? QString() : Library::trackArt(m_queue.current(), m_libraryPath));
+    m_upNext->refresh();
     emit currentChanged();
     emit positionChanged();
     emit durationChanged();
-    setArt(m_queue.isEmpty() ? QString() : Library::trackArt(m_queue.current(), m_libraryPath));
+    setPlaying(false);
+    m_saveSoon.start();
+}
+
+void Backend::startCurrent(qint64 from) {
     if (m_queue.isEmpty()) {
         stop();
         return;
     }
+    cue(from);
+    const QString path = m_queue.current();
     ensurePlayer();
     if (m_player) {
-        m_player->setSource(QUrl::fromLocalFile(m_queue.current()));
-        m_player->play();
+        if (from == 0 && m_nextPlayer && m_nextPath == path) {
+            // Loaded ahead: swap it in, so it starts without a gap.
+            std::swap(m_player, m_nextPlayer);
+            m_nextPlayer->stop();
+            m_nextPath.clear();
+            m_seekOnLoad = 0;
+            m_player->play();
+            if (m_player->duration() > 0) {
+                m_duration = m_player->duration();
+                emit durationChanged();
+            }
+            readMetaData();
+        } else {
+            m_player->setSource(QUrl::fromLocalFile(path));
+            m_player->play();
+        }
     }
+    m_loadedPath = path;
+    applyVolume();
     setPlaying(true);
 }
 
@@ -415,17 +660,25 @@ void Backend::togglePlay() {
 }
 
 void Backend::play() {
+    if (m_fade.state() == QAbstractAnimation::Running) {
+        // Playing again during the fade keeps the music on.
+        m_fade.stop();
+        m_fadeLevel = 1.0;
+        setSleep(0);
+    }
     if (m_queue.isEmpty()) {
         playTrack(0);
         return;
     }
-    if (m_problem == "play-failed") {
-        // The track that failed: try it again from the start.
-        startCurrent();
+    if (m_problem == "play-failed" || m_loadedPath != m_queue.current()) {
+        // A track that failed starts over; one only cued loads, from where
+        // it was left.
+        startCurrent(m_problem == "play-failed" ? 0 : m_position);
         return;
     }
     if (m_player)
         m_player->play();
+    applyVolume();
     setPlaying(true);
 }
 
@@ -433,6 +686,7 @@ void Backend::pause() {
     if (m_player)
         m_player->pause();
     setPlaying(false);
+    m_saveSoon.start();
 }
 
 void Backend::stop() {
@@ -456,13 +710,23 @@ void Backend::previous() {
 }
 
 void Backend::trackFinished() {
+    if (m_sleepMinutes == -1) {
+        // Asked to stop at the end of this track: ready the next, paused.
+        if (m_queue.next(m_repeat != RepeatOff))
+            cue(0);
+        else
+            setPlaying(false);
+        setSleep(0);
+        emit notice("slept", 0);
+        return;
+    }
     if (m_repeat == RepeatOne) {
         seek(0);
         play();
     } else if (m_queue.next(m_repeat == RepeatAll)) {
         startCurrent();
     } else {
-        // The end of the library: stop on the last track, ready to play it again.
+        // The end of the queue: stop on the last track, ready to play it again.
         setPlaying(false);
         m_position = 0;
         emit positionChanged();
@@ -473,8 +737,10 @@ void Backend::seek(qint64 milliseconds) {
     if (m_queue.isEmpty())
         return;
     milliseconds = std::max<qint64>(0, m_duration > 0 ? std::min(milliseconds, m_duration) : milliseconds);
-    if (m_player)
+    if (m_player && m_loadedPath == m_queue.current())
         m_player->setPosition(milliseconds);
+    else
+        m_seekOnLoad = milliseconds;
     m_position = milliseconds;
     emit positionChanged();
     emit seeked(milliseconds);
@@ -484,7 +750,35 @@ void Backend::seekBy(qint64 milliseconds) {
     seek(m_position + milliseconds);
 }
 
-// Settings that stick
+// Volume, ReplayGain and settings that stick
+
+double Backend::gainFactor(const QString &path) const {
+    if (m_gain == GainOff || path.isEmpty())
+        return 1.0;
+    const TrackTags tags = m_info->tags(path);
+    double db = m_gain == GainAlbum ? tags.albumGain : tags.trackGain;
+    if (std::isnan(db))
+        db = m_gain == GainAlbum ? tags.trackGain : tags.albumGain;
+    if (std::isnan(db))
+        return 1.0;
+    // Qt can't make a track louder than it is, so a gain above 0 dB stays at 0.
+    return std::min(1.0, std::pow(10.0, db / 20.0));
+}
+
+void Backend::applyVolume() {
+    // The slider moves in steps the ear hears as even, not in raw amplitude.
+    const double level = QtAudio::convertVolume(m_volume, QtAudio::LogarithmicVolumeScale,
+                                                QtAudio::LinearVolumeScale)
+                       * m_fadeLevel;
+    if (m_player) {
+        m_player->audioOutput()->setVolume(float(level * gainFactor(m_loadedPath)));
+        m_player->audioOutput()->setMuted(m_muted);
+    }
+    if (m_nextPlayer) {
+        m_nextPlayer->audioOutput()->setVolume(float(level * gainFactor(m_nextPath)));
+        m_nextPlayer->audioOutput()->setMuted(m_muted);
+    }
+}
 
 void Backend::setVolume(double volume) {
     volume = std::clamp(volume, 0.0, 1.0);
@@ -509,15 +803,6 @@ void Backend::setMuted(bool muted) {
     emit volumeChanged();
 }
 
-void Backend::applyVolume() {
-    if (!m_output)
-        return;
-    // The slider moves in steps the ear hears as even, not in raw amplitude.
-    m_output->setVolume(float(QtAudio::convertVolume(m_volume, QtAudio::LogarithmicVolumeScale,
-                                                     QtAudio::LinearVolumeScale)));
-    m_output->setMuted(m_muted);
-}
-
 void Backend::setShuffle(bool shuffle) {
     if (shuffle == m_shuffle)
         return;
@@ -525,7 +810,7 @@ void Backend::setShuffle(bool shuffle) {
     m_queue.setShuffle(shuffle);
     m_settings.setValue("shuffle", shuffle);
     emit shuffleChanged();
-    emit currentChanged();
+    queueChanged();
 }
 
 void Backend::setRepeat(int repeat) {
@@ -539,6 +824,143 @@ void Backend::setRepeat(int repeat) {
 
 void Backend::cycleRepeat() {
     setRepeat((m_repeat + 1) % 3);
+}
+
+void Backend::setReplayGain(int gain) {
+    gain = std::clamp(gain, int(GainOff), int(GainAlbum));
+    if (gain == m_gain)
+        return;
+    m_gain = gain;
+    m_settings.setValue("replayGain", gain);
+    applyVolume();
+    emit replayGainChanged();
+}
+
+void Backend::cycleReplayGain() {
+    setReplayGain((m_gain + 1) % 3);
+    emit notice("gain", m_gain);
+}
+
+// The sleep timer
+
+void Backend::setSleep(int minutes) {
+    m_sleep.stop();
+    if (m_fade.state() == QAbstractAnimation::Running) {
+        m_fade.stop();
+        m_fadeLevel = 1.0;
+        applyVolume();
+    }
+    m_sleepMinutes = minutes;
+    if (minutes > 0) {
+        m_sleepEndsAt = QDateTime::currentDateTime().addSecs(minutes * 60);
+        // The fade ends when the time is up.
+        m_sleep.start(std::max(0, minutes * 60000 - fadeLength));
+    } else {
+        m_sleepEndsAt = {};
+    }
+    emit sleepChanged();
+}
+
+void Backend::cycleSleep() {
+    const int at = int(sleepSteps.indexOf(m_sleepMinutes));
+    setSleep(sleepSteps[(at + 1) % sleepSteps.size()]);
+    emit notice("sleep", m_sleepMinutes);
+}
+
+void Backend::sleepNow() {
+    if (!m_playing) {
+        setSleep(0);
+        return;
+    }
+    m_fade.start();
+}
+
+// Places outside the app
+
+void Backend::showInFolder(const QString &path) {
+    const QFileInfo info(path);
+    if (info.isDir()) {
+        QDesktopServices::openUrl(QUrl::fromLocalFile(path));
+        return;
+    }
+    // The file manager opens the folder with the file selected; one that
+    // doesn't offer that opens the folder.
+    QDBusMessage call = QDBusMessage::createMethodCall("org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+                                                       "org.freedesktop.FileManager1", "ShowItems");
+    call << QStringList{QUrl::fromLocalFile(path).toString()} << QString();
+    auto *watcher = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call, 3000), this);
+    const QString folder = info.absolutePath();
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, folder] {
+        if (watcher->isError())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+        watcher->deleteLater();
+    });
+}
+
+void Backend::copyPath(const QString &path) {
+    if (auto *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(path);
+    emit notice("copied", 0);
+}
+
+// The session: what's playing and where, and what was open, so the next
+// launch picks up where this one left off, paused.
+
+void Backend::saveSession() {
+    QJsonObject session;
+    session["library"] = m_libraryPath;
+    const int node = m_libraries.nodeAt(m_selected);
+    if (node >= 0)
+        session["selected"] = m_libraries.tree()[node].path;
+    else if (m_sessionPending)
+        session["selected"] = m_sessionSelected;
+    const QSet<QString> expanded = m_sessionPending ? QSet<QString>(m_sessionExpanded.begin(), m_sessionExpanded.end())
+                                                    : m_libraries.expandedPaths();
+    session["expanded"] = QJsonArray::fromStringList(QStringList(expanded.begin(), expanded.end()));
+    session["queue"] = QJsonArray::fromStringList(m_queue.order());
+    session["original"] = QJsonArray::fromStringList(m_queue.original());
+    session["at"] = m_queue.position();
+    session["position"] = double(m_position);
+
+    QDir().mkpath(QFileInfo(m_sessionFile).absolutePath());
+    QSaveFile file(m_sessionFile);
+    file.setDirectWriteFallback(false);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(session).toJson(QJsonDocument::Compact));
+        file.commit();
+    }
+}
+
+void Backend::loadSession() {
+    QFile file(m_sessionFile);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QJsonObject session = QJsonDocument::fromJson(file.readAll()).object();
+    if (session.value("library").toString() != m_settings.value("library").toString())
+        return;
+    m_sessionSelected = session.value("selected").toString();
+    m_sessionExpanded = toStrings(session.value("expanded"));
+    m_sessionPending = true;
+
+    // Tracks deleted since are left out.
+    QStringList queue, original;
+    int at = session.value("at").toInt();
+    const QStringList saved = toStrings(session.value("queue"));
+    for (int i = 0; i < saved.size(); ++i) {
+        if (QFileInfo::exists(saved[i]))
+            queue << saved[i];
+        else if (i < at)
+            --at;
+    }
+    for (const QString &path : toStrings(session.value("original")))
+        if (QFileInfo::exists(path))
+            original << path;
+    if (queue.isEmpty())
+        return;
+    // The position counts only if the track that was playing is still there.
+    const QString playing = saved.value(session.value("at").toInt());
+    m_queue.restore(queue, original, at);
+    cue(m_queue.current() == playing ? qint64(session.value("position").toDouble()) : 0);
 }
 
 void Backend::setProblem(const QString &problem, const QString &detail) {

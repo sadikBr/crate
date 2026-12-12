@@ -1,27 +1,32 @@
 #pragma once
 
+#include <QDateTime>
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
 #include <QImage>
 #include <QObject>
 #include <QSettings>
 #include <QTimer>
+#include <QVariantAnimation>
 
 #include "library.h"
 #include "playqueue.h"
+#include "queuemodel.h"
 
-class Durations;
 class FolderPicker;
 class QAudioOutput;
 class QMediaPlayer;
+class TrackInfo;
 
-// The library, the selected sub-library's tracks, and the player.
+// The library, the selected sub-library's tracks, the queue, and the player.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString libraryPath READ libraryPath NOTIFY libraryChanged)
+    Q_PROPERTY(QString libraryName READ libraryName NOTIFY libraryChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     Q_PROPERTY(LibraryModel *libraries READ libraries CONSTANT)
     Q_PROPERTY(TrackModel *tracks READ tracks CONSTANT)
+    Q_PROPERTY(QueueModel *upNext READ upNext CONSTANT)
     Q_PROPERTY(int selectedLibrary READ selectedLibrary WRITE selectLibrary NOTIFY selectedLibraryChanged)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectedLibraryChanged)
     Q_PROPERTY(int selectedTotal READ selectedTotal NOTIFY selectedLibraryChanged)
@@ -30,6 +35,7 @@ class Backend : public QObject {
     Q_PROPERTY(int selectedChildren READ selectedChildren NOTIFY selectedLibraryChanged)
     // How long the selected library plays, or -1 until every track is measured.
     Q_PROPERTY(qint64 selectedDuration READ selectedDuration NOTIFY selectedDurationChanged)
+    // While it isn't empty, the track list searches the whole library.
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
 
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
@@ -48,6 +54,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
     Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY shuffleChanged)
     Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY repeatChanged)
+    Q_PROPERTY(int replayGain READ replayGain WRITE setReplayGain NOTIFY replayGainChanged)
+    // 0 when off, -1 to stop at the end of the track, or the minutes chosen.
+    Q_PROPERTY(int sleepMinutes READ sleepMinutes NOTIFY sleepChanged)
+    Q_PROPERTY(QDateTime sleepEndsAt READ sleepEndsAt NOTIFY sleepChanged)
 
     // What went wrong, as a code QML words in the current language, and the
     // detail that goes with it (a folder, a file, a message from Qt).
@@ -57,10 +67,12 @@ class Backend : public QObject {
 public:
     enum Repeat { RepeatOff = 0, RepeatAll = 1, RepeatOne = 2 };
     Q_ENUM(Repeat)
+    enum Gain { GainOff = 0, GainTrack = 1, GainAlbum = 2 };
+    Q_ENUM(Gain)
 
     struct Options {
-        // Where the library folder, volume, shuffle and repeat are kept;
-        // ~/.config/crate/crate.conf when empty.
+        // Where the library folder and the other settings are kept, with the
+        // session beside it; ~/.config/crate/crate.conf when empty.
         QString settingsPath;
         FolderPicker *picker = nullptr;
         // Tests run without sound: playing then only moves the queue.
@@ -68,8 +80,8 @@ public:
         // Where art embedded in a track is written so it has a URL;
         // $XDG_RUNTIME_DIR/crate when empty.
         QString artDirectory;
-        // The ffprobe that measures tracks, and where their lengths are
-        // cached; ffprobe from PATH and ~/.cache/crate when empty.
+        // The ffprobe that reads tags, and where they are cached; ffprobe
+        // from PATH and ~/.cache/crate when empty.
         QString ffprobe;
         QString cacheDirectory;
     };
@@ -79,26 +91,29 @@ public:
     ~Backend() override;
 
     QString libraryPath() const { return m_libraryPath; }
+    QString libraryName() const;
     bool scanning() const { return m_scanning; }
     LibraryModel *libraries() { return &m_libraries; }
     TrackModel *tracks() { return &m_tracks; }
+    QueueModel *upNext() { return m_upNext; }
+    TrackInfo *info() { return m_info; }
     int selectedLibrary() const { return m_selected; }
     QString selectedName() const;
     int selectedTotal() const;
     QStringList selectedTrail() const;
     int selectedChildren() const;
     qint64 selectedDuration() const { return m_selectedDuration; }
-    Durations *durations() { return m_durations; }
     QString filter() const { return m_filter; }
 
     QString currentPath() const { return m_queue.current(); }
     QString currentTitle() const;
-    QString currentArtist() const { return m_artist; }
-    QString currentAlbum() const { return m_album; }
+    QString currentArtist() const;
+    QString currentAlbum() const;
     QString artUrl() const;
     QString selectedArtUrl() const;
     int queuePosition() const { return m_queue.position(); }
     int queueSize() const { return m_queue.size(); }
+    const PlayQueue &queue() const { return m_queue; }
     bool playing() const { return m_playing; }
     qint64 position() const { return m_position; }
     qint64 duration() const { return m_duration; }
@@ -106,10 +121,13 @@ public:
     bool muted() const { return m_muted; }
     bool shuffle() const { return m_shuffle; }
     int repeat() const { return m_repeat; }
+    int replayGain() const { return m_gain; }
+    int sleepMinutes() const { return m_sleepMinutes; }
+    QDateTime sleepEndsAt() const { return m_sleepEndsAt; }
     QString problem() const { return m_problem; }
     QString problemDetail() const { return m_problemDetail; }
-
-    const PlayQueue &queue() const { return m_queue; }
+    // The factor the volume is scaled by for this track's ReplayGain.
+    double gainFactor(const QString &path) const;
 
     // Opens the folder as the library and remembers it. The scan runs on a
     // worker thread; scanning goes false when the tree is in.
@@ -121,6 +139,10 @@ public:
     Q_INVOKABLE void expandLibrary(int row);
     Q_INVOKABLE void collapseLibrary(int row);
     Q_INVOKABLE void toggleLibrary(int row);
+    // Selects the library the playing track, or any track, is in, opening
+    // the tree to it; revealed tells the window which track to land on.
+    Q_INVOKABLE void revealCurrent();
+    Q_INVOKABLE void revealPath(const QString &path);
     void setFilter(const QString &filter);
 
     // Plays the track at this row of the track list, queueing the rest of
@@ -129,6 +151,15 @@ public:
     // Everything the list shows, from the top, or from anywhere when shuffled.
     Q_INVOKABLE void playAll();
     Q_INVOKABLE void shuffleAll();
+    // A library row's tracks, played now, or queued.
+    Q_INVOKABLE void playLibrary(int row, bool shuffled);
+    Q_INVOKABLE void queueLibrary(int row, bool next);
+    // A track row, played after the current one, or at the end.
+    Q_INVOKABLE void queueTrack(int row, bool next);
+    // Rows of the Up Next list: 0 is the playing track.
+    Q_INVOKABLE void playFromQueue(int row);
+    Q_INVOKABLE void removeFromQueue(int row);
+
     Q_INVOKABLE void togglePlay();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -139,14 +170,25 @@ public:
     Q_INVOKABLE void seekBy(qint64 milliseconds);
     Q_INVOKABLE void changeVolume(double by);
     Q_INVOKABLE void cycleRepeat();
+    Q_INVOKABLE void cycleReplayGain();
+    // Off, 15, 30, 45, 60 minutes, the end of this track, and off again.
+    Q_INVOKABLE void cycleSleep();
+    Q_INVOKABLE void setSleep(int minutes);
     Q_INVOKABLE void clearProblem();
+
+    Q_INVOKABLE void showInFolder(const QString &path);
+    Q_INVOKABLE void copyPath(const QString &path);
+
     void setVolume(double volume);
     void setMuted(bool muted);
     void setShuffle(bool shuffle);
     void setRepeat(int repeat);
+    void setReplayGain(int gain);
 
     // The current track reached its end.
     void trackFinished();
+    // Writes what's playing and where, for the next launch.
+    void saveSession();
 
 signals:
     void libraryChanged();
@@ -160,31 +202,46 @@ signals:
     void volumeChanged();
     void shuffleChanged();
     void repeatChanged();
+    void replayGainChanged();
+    void sleepChanged();
     void problemChanged();
     // A seek the user asked for, rather than playback moving on; MPRIS
     // reports these.
     void seeked(qint64 position);
     void raiseRequested();
+    void revealed(const QString &path);
     void artChanged();
     void selectedArtChanged();
     void selectedDurationChanged();
+    // Something done that has nothing else to show it, for a brief note:
+    // queued, play-next, copied, sleep, gain, slept.
+    void notice(const QString &kind, int count);
 
 private:
     void scanFinished();
-    void watchTree();
     void showSelectedTracks();
     void reselect(int node);
-    void startCurrent();
+    void cue(qint64 from);
+    void startCurrent(qint64 from = 0);
     void setPlaying(bool playing);
     void setProblem(const QString &problem, const QString &detail = {});
+    QMediaPlayer *makePlayer();
     void ensurePlayer();
+    void readMetaData();
+    void prepareNext();
     void applyVolume();
     void setArt(const QString &path);
     void showEmbeddedArt(const QImage &image);
+    void updateTotal();
+    void queueChanged();
+    void loadSession();
+    void sleepNow();
 
     QSettings m_settings;
+    QString m_sessionFile;
     FolderPicker *m_picker = nullptr;
     bool m_audio = true;
+    TrackInfo *m_info = nullptr;
 
     QString m_libraryPath;
     bool m_scanning = false;
@@ -195,10 +252,21 @@ private:
     TrackModel m_tracks;
     int m_selected = -1;
     QString m_filter;
+    qint64 m_selectedDuration = -1;
+    // Totals the library's length once a burst of lengths has come in.
+    QTimer m_totalSoon;
+    QString m_selectedArt;
 
     PlayQueue m_queue;
+    QueueModel *m_upNext = nullptr;
     QMediaPlayer *m_player = nullptr;
-    QAudioOutput *m_output = nullptr;
+    // The track after this one, loaded ahead so it starts the moment this
+    // one ends.
+    QMediaPlayer *m_nextPlayer = nullptr;
+    QString m_nextPath;
+    // The track the player holds, and where to start it once it has loaded.
+    QString m_loadedPath;
+    qint64 m_seekOnLoad = 0;
     bool m_playing = false;
     qint64 m_position = 0;
     qint64 m_duration = 0;
@@ -209,6 +277,7 @@ private:
     bool m_muted = false;
     bool m_shuffle = false;
     int m_repeat = RepeatOff;
+    int m_gain = GainOff;
     QString m_problem;
     QString m_problemDetail;
 
@@ -216,11 +285,17 @@ private:
     QString m_art;
     QString m_embeddedArt;
     int m_embeddedCount = 0;
-    QString m_selectedArt;
 
-    Durations *m_durations = nullptr;
-    qint64 m_selectedDuration = -1;
-    // Totals the library's length once a burst of lengths has come in.
-    QTimer m_totalSoon;
-    void updateTotal();
+    // The session read at launch, applied to the tree once it is scanned.
+    QString m_sessionSelected;
+    QStringList m_sessionExpanded;
+    bool m_sessionPending = false;
+    QTimer m_saveSoon;
+
+    int m_sleepMinutes = 0;
+    QDateTime m_sleepEndsAt;
+    QTimer m_sleep;
+    // Fades the music out over the last seconds before sleep pauses it.
+    QVariantAnimation m_fade;
+    double m_fadeLevel = 1.0;
 };

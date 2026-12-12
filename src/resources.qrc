@@ -6,6 +6,8 @@
         <file alias="SeekBar.qml">SeekBar.qml</file>
         <file alias="PlayingBars.qml">PlayingBars.qml</file>
         <file alias="Glyph.qml">Glyph.qml</file>
+        <file alias="BlurredArt.qml">BlurredArt.qml</file>
+        <file alias="Transport.qml">Transport.qml</file>
         <file alias="crate.svg">../share/crate.svg</file>
         <file alias="icons/chevron.svg">icons/chevron.svg</file>
         <file alias="icons/close.svg">icons/close.svg</file>
@@ -21,6 +23,11 @@
         <file alias="icons/search.svg">icons/search.svg</file>
         <file alias="icons/shuffle.svg">icons/shuffle.svg</file>
         <file alias="icons/volume.svg">icons/volume.svg</file>
+        <file alias="icons/queue.svg">icons/queue.svg</file>
+        <file alias="icons/sleep.svg">icons/sleep.svg</file>
+        <file alias="icons/gain.svg">icons/gain.svg</file>
+        <file alias="icons/mini.svg">icons/mini.svg</file>
+        <file alias="icons/expand.svg">icons/expand.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>

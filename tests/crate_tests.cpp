@@ -18,12 +18,16 @@
 #include <QSignalSpy>
 #include <QtTest>
 
+#include <cmath>
+
 #include "backend.h"
 #include "folderpicker.h"
-#include "durations.h"
+#include "textsize.h"
+#include "trackinfo.h"
 #include "library.h"
 #include "mpris.h"
 #include "playqueue.h"
+#include "queuemodel.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -193,13 +197,15 @@ QString makeLibrary(const QString &root) {
     return dir.filePath("Music");
 }
 
-// An ffprobe that answers with the length in "<track>.len" beside a track,
-// fails for any other, and counts its calls.
+// An ffprobe that answers with "<track>.json" beside a track, or with the
+// length in "<track>.len", fails for any other, and counts its calls.
 QString fakeProbe(const QString &directory) {
     const QString command = directory + "/ffprobe";
     if (!QFile::exists(command)) {
         write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/probes'\nfor f; do :; done\n"
-                       "cat \"$f.len\" 2>/dev/null || exit 1\n");
+                       "if [ -f \"$f.json\" ]; then cat \"$f.json\"; exit; fi\n"
+                       "[ -f \"$f.len\" ] || exit 1\n"
+                       "printf '{\"format\":{\"duration\":\"%s\"}}' \"$(cat \"$f.len\")\"\n");
         QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
     return command;
@@ -419,6 +425,217 @@ private slots:
         QCOMPARE(queue.current(), QString::number(playing.toInt() + 1 < 50 ? playing.toInt() + 1 : 0));
     }
 
+    void queueTakesTracksToPlayNextAndLater() {
+        PlayQueue queue;
+        queue.set({"a", "b", "c"}, 0, false);
+        queue.playNext("x");
+        queue.append("y");
+        QCOMPARE(queue.order(), QStringList({"a", "x", "b", "c", "y"}));
+        QCOMPARE(queue.peekNext(false), QString("x"));
+        // The playing track stays; another goes.
+        QVERIFY(!queue.remove(0));
+        QVERIFY(queue.remove(2));
+        QCOMPARE(queue.order(), QStringList({"a", "x", "c", "y"}));
+        QVERIFY(queue.jump(3));
+        QCOMPARE(queue.current(), QString("y"));
+        QCOMPARE(queue.peekNext(false), QString());
+        QCOMPARE(queue.peekNext(true), QString("a"));
+        // An empty queue takes a track as its first.
+        PlayQueue empty;
+        empty.append("z");
+        QCOMPARE(empty.current(), QString("z"));
+    }
+
+    void tagsAreReadFromFfprobe() {
+        const TrackTags tags = TrackTags::fromProbe(QByteArray(R"({
+            "format": {"duration": "200.5", "tags": {"TITLE": "Signal", "artist": "Aurora Lane",
+                       "album": "Lights", "track": "3/12", "disc": "2/2",
+                       "REPLAYGAIN_TRACK_GAIN": "-6.54 dB", "replaygain_album_gain": "+1.5 dB"}},
+            "streams": [{"tags": {}}]})"));
+        QCOMPARE(tags.duration, 200500);
+        QCOMPARE(tags.title, QString("Signal"));
+        QCOMPARE(tags.artist, QString("Aurora Lane"));
+        QCOMPARE(tags.album, QString("Lights"));
+        QCOMPARE(tags.track, 3);
+        QCOMPARE(tags.disc, 2);
+        QCOMPARE(tags.trackGain, -6.54);
+        QCOMPARE(tags.albumGain, 1.5);
+
+        // Opus keeps its tags on the stream, and its gain as R128, in 1/256 dB
+        // against -23 LUFS rather than ReplayGain's -18.
+        const TrackTags opus = TrackTags::fromProbe(QByteArray(R"({
+            "format": {"duration": "10"},
+            "streams": [{"tags": {"TITLE": "Quiet", "R128_TRACK_GAIN": "-512"}}]})"));
+        QCOMPARE(opus.title, QString("Quiet"));
+        QCOMPARE(opus.trackGain, 3.0);
+        QVERIFY(std::isnan(opus.albumGain));
+    }
+
+    void backendShowsTagsAndAlbumOrder() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        // Tagged numbers put the album in an order its file names don't.
+        QVERIFY(write(root + "/Album B/10 Ten.flac.json",
+                      R"({"format":{"duration":"60","tags":{"title":"Opening","artist":"Aurora Lane","track":"1"}}})"));
+        QVERIFY(write(root + "/Album B/1 One.OGG.json",
+                      R"({"format":{"duration":"60","tags":{"title":"Middle","track":"2"}}})"));
+        QVERIFY(write(root + "/Album B/2 Two.flac.json",
+                      R"({"format":{"duration":"60","tags":{"title":"Closing","track":"3","REPLAYGAIN_TRACK_GAIN":"-6.0206 dB"}}})"));
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        backend.selectLibrary(2);
+        QTRY_VERIFY(!backend.info()->busy());
+        TrackModel *tracks = backend.tracks();
+        QCOMPARE(tracks->data(tracks->index(0), TrackModel::TitleRole).toString(), QString("Opening"));
+        QVERIFY(tracks->data(tracks->index(0), TrackModel::SubtitleRole).toString().contains("Aurora Lane"));
+
+        // The order is settled the next time the library shows.
+        backend.selectLibrary(1);
+        backend.selectLibrary(2);
+        QCOMPARE(tracks->data(tracks->index(0), TrackModel::TitleRole).toString(), QString("Opening"));
+        QCOMPARE(tracks->data(tracks->index(1), TrackModel::TitleRole).toString(), QString("Middle"));
+        QCOMPARE(tracks->data(tracks->index(2), TrackModel::TitleRole).toString(), QString("Closing"));
+        // The disc's track comes after the album's own.
+        QCOMPARE(QFileInfo(tracks->pathAt(3)).fileName(), QString("1 Deep.mp3"));
+
+        backend.playTrack(2);
+        QCOMPARE(backend.currentTitle(), QString("Closing"));
+        QCOMPARE(backend.gainFactor(backend.currentPath()), 1.0);
+        backend.setReplayGain(Backend::GainTrack);
+        QVERIFY(qAbs(backend.gainFactor(backend.currentPath()) - 0.5) < 0.001);
+        // Album gain falls back to the track's when there is none.
+        backend.setReplayGain(Backend::GainAlbum);
+        QVERIFY(qAbs(backend.gainFactor(backend.currentPath()) - 0.5) < 0.001);
+        QCOMPARE(backend.gainFactor(tracks->pathAt(0)), 1.0);
+    }
+
+    void backendSearchesTheWholeLibrary() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        // From a library without it, a search still finds the song.
+        backend.selectLibrary(2);
+        backend.setFilter("song");
+        QCOMPARE(backend.tracks()->rowCount(), 1);
+        QCOMPARE(QFileInfo(backend.tracks()->pathAt(0)).fileName(), QString("Song.opus"));
+        backend.setFilter("");
+        QCOMPARE(backend.tracks()->rowCount(), 4);
+    }
+
+    void backendQueuesAndReveals() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        QSignalSpy notices(&backend, &Backend::notice);
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+
+        // Queueing into an empty queue readies its first track, paused.
+        backend.selectLibrary(1);
+        backend.queueTrack(0, false);
+        QVERIFY(!backend.playing());
+        QCOMPARE(QFileInfo(backend.currentPath()).fileName(), QString("Song.opus"));
+        QCOMPARE(notices.last().at(0).toString(), QString("queued"));
+
+        backend.selectLibrary(2);
+        backend.queueLibrary(2, true);
+        QCOMPARE(backend.queueSize(), 5);
+        QCOMPARE(backend.upNext()->rowCount(), 5);
+        QCOMPARE(notices.last().at(1).toInt(), 4);
+        QCOMPARE(backend.upNext()->data(backend.upNext()->index(1), QueueModel::TitleRole).toString(), QString("1 One"));
+
+        backend.removeFromQueue(1);
+        QCOMPARE(backend.upNext()->rowCount(), 4);
+        backend.playFromQueue(3);
+        QVERIFY(backend.playing());
+        QCOMPARE(QFileInfo(backend.currentPath()).fileName(), QString("1 Deep.mp3"));
+        QCOMPARE(backend.upNext()->rowCount(), 1);
+
+        // Going to it opens the tree down to the disc and selects it.
+        backend.collapseLibrary(0);
+        QCOMPARE(backend.libraries()->rowCount(), 1);
+        QSignalSpy revealed(&backend, &Backend::revealed);
+        backend.revealCurrent();
+        QCOMPARE(backend.selectedName(), QString("Disc 2"));
+        QCOMPARE(revealed.size(), 1);
+        QCOMPARE(backend.tracks()->rowOfPath(backend.currentPath()), 0);
+    }
+
+    void backendResumesWhereItLeftOff() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        const QString settings = dir.filePath("crate.conf");
+        QString playing;
+        {
+            Backend backend({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+            backend.openLibrary(root);
+            QTRY_VERIFY(!backend.scanning());
+            backend.selectLibrary(2);
+            backend.playTrack(1);
+            backend.seek(42000);
+            playing = backend.currentPath();
+        }
+        Backend again({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        // Paused, on the same track, at the same place.
+        QVERIFY(!again.playing());
+        QCOMPARE(again.currentPath(), playing);
+        QCOMPARE(again.position(), 42000);
+        QCOMPARE(again.queueSize(), 4);
+        QCOMPARE(again.queuePosition(), 1);
+        QTRY_VERIFY(!again.scanning());
+        QCOMPARE(again.selectedName(), QString("Album B"));
+        again.play();
+        QVERIFY(again.playing());
+        QCOMPARE(again.currentPath(), playing);
+    }
+
+    void sleepTimerCyclesAndStopsAtTheEndOfATrack() {
+        QTemporaryDir dir;
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        backend.openLibrary(makeLibrary(dir.path()));
+        QTRY_VERIFY(!backend.scanning());
+        backend.cycleSleep();
+        QCOMPARE(backend.sleepMinutes(), 15);
+        QVERIFY(backend.sleepEndsAt() > QDateTime::currentDateTime().addSecs(14 * 60));
+        for (int i = 0; i < 4; ++i)
+            backend.cycleSleep();
+        QCOMPARE(backend.sleepMinutes(), -1);
+
+        backend.playTrack(0);
+        const QString first = backend.currentPath();
+        backend.trackFinished();
+        // It moves on to the next track, but doesn't play it.
+        QVERIFY(!backend.playing());
+        QVERIFY(backend.currentPath() != first);
+        QCOMPARE(backend.sleepMinutes(), 0);
+        backend.cycleSleep();
+        backend.setSleep(0);
+        QCOMPARE(backend.sleepMinutes(), 0);
+    }
+
+    void textSizeFollowsTheShellsBaseSize() {
+        QTemporaryDir dir;
+        const QString user = dir.filePath("omarchy/shell.toml");
+        const QString themed = dir.filePath("theme/shell.toml");
+        TextSize size({user, themed});
+        QCOMPARE(size.size(), 12.0);
+        QCOMPARE(size.scale(), 1.0);
+
+        QDir().mkpath(dir.filePath("theme"));
+        QVERIFY(write(themed, "[bar]\nbase-size = 30\n[font]\nfamily = \"x\"\nbase-size = 15 # bigger\n"));
+        QTRY_COMPARE(size.size(), 15.0);
+        // The user's own setting wins over the theme's.
+        QDir().mkpath(dir.filePath("omarchy"));
+        QVERIFY(write(user, "[font]\nbase-size = 18\n"));
+        QTRY_COMPARE(size.size(), 18.0);
+        QCOMPARE(size.scale(), 1.5);
+        QFile::remove(user);
+        QTRY_COMPARE(size.size(), 15.0);
+    }
+
     void backendOpensALibraryAndRemembersIt() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
@@ -447,7 +664,10 @@ private slots:
         QVERIFY(again.shuffle());
         QCOMPARE(again.repeat(), int(Backend::RepeatAll));
         QTRY_VERIFY(!again.scanning());
-        QCOMPARE(again.tracks()->rowCount(), 6);
+        // It opens where it was left: Album B selected, and open.
+        QCOMPARE(again.selectedName(), QString("Album B"));
+        QCOMPARE(again.tracks()->rowCount(), 4);
+        QCOMPARE(again.libraries()->rowCount(), 4);
     }
 
     void backendKeepsTheSelectionWhileFolding() {
@@ -571,10 +791,10 @@ private slots:
         QVERIFY(write(root + "/Album B/10 Ten.flac.len", "3599.4\n"));
         QVERIFY(write(root + "/Album B/Disc 2/1 Deep.mp3.len", "N/A\n"));
         const QString probe = fakeProbe(dir.path());
-        const QString cache = dir.filePath("cache/durations.tsv");
+        const QString cache = dir.filePath("cache/tracks.tsv");
         {
-            Durations durations(probe, cache);
-            QSignalSpy known(&durations, &Durations::known);
+            TrackInfo durations(probe, cache);
+            QSignalSpy known(&durations, &TrackInfo::known);
             durations.request({root + "/Album B/1 One.OGG", root + "/Album B/2 Two.flac",
                                root + "/Album B/10 Ten.flac", root + "/Album B/Disc 2/1 Deep.mp3"});
             QTRY_VERIFY(!durations.busy());
@@ -592,15 +812,21 @@ private slots:
         QCOMPARE(lines(dir.filePath("probes")), 4);
 
         // The next launch reads the cache and measures nothing again...
-        Durations again(probe, cache);
+        TrackInfo again(probe, cache);
         QCOMPARE(again.duration(root + "/Album B/2 Two.flac"), 120000);
-        again.request({root + "/Album B/1 One.OGG", root + "/Album B/2 Two.flac", root + "/loose.mp3"});
+        QCOMPARE(again.duration(root + "/loose.mp3"), 5000);
+        again.request({root + "/Album B/1 One.OGG", root + "/Album B/2 Two.flac"});
         QVERIFY(!again.busy());
         QCOMPARE(lines(dir.filePath("probes")), 4);
+        // A length the player learned still has its tags read.
+        QVERIFY(!again.isKnown(root + "/loose.mp3"));
+        again.request({root + "/loose.mp3"});
+        QVERIFY(again.busy());
+        QTRY_VERIFY(!again.busy());
         // ...but a track that changed is measured afresh.
         QVERIFY(write(root + "/Album B/2 Two.flac", "longer now"));
         QVERIFY(write(root + "/Album B/2 Two.flac.len", "200\n"));
-        Durations third(probe, cache);
+        TrackInfo third(probe, cache);
         third.request({root + "/Album B/2 Two.flac"});
         QTRY_COMPARE(third.duration(root + "/Album B/2 Two.flac"), 200000);
     }
@@ -617,7 +843,7 @@ private slots:
         backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
         // The root has tracks with no length, so no total.
-        QTRY_VERIFY(!backend.durations()->busy());
+        QTRY_VERIFY(!backend.info()->busy());
         QCOMPARE(backend.selectedDuration(), -1);
         backend.selectLibrary(2);
         QTRY_COMPARE(backend.selectedDuration(), 270000);
@@ -844,6 +1070,7 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
+        TextSize textSize({dir.filePath("shell.toml")});
         Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         const QString root = makeLibrary(dir.path());
         QVERIFY(write(root + "/loose.mp3.len", "65\n"));
@@ -858,6 +1085,7 @@ private slots:
         });
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("textSize", &textSize);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
@@ -930,6 +1158,42 @@ private slots:
         QCOMPARE(backend.filter(), QString());
         QVERIFY(!search->hasActiveFocus());
 
+        // U shows what's up next, A adds the track under the cursor to it,
+        // and Delete takes it out again from the panel.
+        auto *upNext = item(window->contentItem(), "upNext");
+        QVERIFY(!upNext->isVisible());
+        QTest::keyClick(window, Qt::Key_U);
+        QVERIFY(upNext->isVisible());
+        const int queued = backend.queueSize();
+        QTest::keyClick(window, Qt::Key_A);
+        QCOMPARE(backend.queueSize(), queued + 1);
+        QTest::keyClick(window, Qt::Key_Tab);
+        QTest::keyClick(window, Qt::Key_End);
+        QTest::keyClick(window, Qt::Key_Delete);
+        QCOMPARE(backend.queueSize(), queued);
+        QTest::keyClick(window, Qt::Key_U);
+        QVERIFY(!upNext->isVisible());
+
+        // L goes from anywhere to the playing track's library.
+        backend.selectLibrary(0);
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(backend.selectedName(), QFileInfo(backend.currentPath()).dir().dirName());
+
+        // Ctrl+M shrinks the window to the mini player and back.
+        auto *mini = item(window->contentItem(), "miniPlayer");
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        QVERIFY(mini->isVisible());
+        QVERIFY(!item(window->contentItem(), "nowPlayingBar")->isVisible());
+        QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
+        QVERIFY(!mini->isVisible());
+
+        // The Menu key opens the actions for the selected track.
+        auto *actions = window->findChild<QObject *>("actions");
+        QTest::keyClick(window, Qt::Key_Menu);
+        QTRY_VERIFY(actions->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!actions->property("visible").toBool());
+
         // A problem shows in the window, and Escape dismisses it.
         backend.openLibrary(dir.filePath("gone"));
         auto *problem = item(window->contentItem(), "problemText");
@@ -955,6 +1219,7 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
+        TextSize textSize({dir.filePath("shell.toml")});
         FakePicker picker;
         Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
 
@@ -966,6 +1231,7 @@ private slots:
         });
         engine.rootContext()->setContextProperty("translator", &translator);
         engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("textSize", &textSize);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.load(QUrl("qrc:/Main.qml"));
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());

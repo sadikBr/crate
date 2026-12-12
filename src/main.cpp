@@ -14,6 +14,7 @@
 #include "backend.h"
 #include "mpris.h"
 #include "portalfolderpicker.h"
+#include "textsize.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -36,6 +37,7 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
+    TextSize textSize;
     PortalFolderPicker picker;
     Backend::Options options;
     options.picker = &picker;
@@ -56,6 +58,7 @@ int main(int argc, char *argv[]) {
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
+    engine.rootContext()->setContextProperty("textSize", &textSize);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())

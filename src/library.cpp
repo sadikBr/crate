@@ -1,6 +1,6 @@
 #include "library.h"
 
-#include "durations.h"
+#include "trackinfo.h"
 
 #include <QCollator>
 #include <QDir>
@@ -265,6 +265,28 @@ bool LibraryModel::hasChildrenAt(int row) const {
     return node >= 0 && !m_tree[node].children.isEmpty();
 }
 
+int LibraryModel::reveal(int node) {
+    if (node < 0 || node >= m_tree.size())
+        return -1;
+    QList<int> above;
+    for (int parent = m_tree[node].parent; parent >= 0; parent = m_tree[parent].parent)
+        above.prepend(parent);
+    for (const int parent : above)
+        expand(rowOf(parent));
+    return rowOf(node);
+}
+
+int LibraryModel::nodeOfFolder(const QString &folder) const {
+    int best = -1;
+    for (int i = 0; i < m_tree.size(); ++i) {
+        const QString &path = m_tree[i].path;
+        if ((folder == path || folder.startsWith(path + '/'))
+            && (best < 0 || path.size() > m_tree[best].path.size()))
+            best = i;
+    }
+    return best;
+}
+
 bool LibraryModel::expand(int row) {
     const int node = nodeAt(row);
     if (node < 0 || m_expanded[node] || m_tree[node].children.isEmpty())
@@ -304,58 +326,99 @@ QString TrackModel::titleOf(const QString &path) {
     return QFileInfo(path).completeBaseName();
 }
 
+QString TrackModel::folderOf(const QString &path) const {
+    // Where in the library the track lives, empty when it's directly in it.
+    const QString folder = QDir(m_base).relativeFilePath(QFileInfo(path).absolutePath());
+    return folder == "." ? QString() : folder;
+}
+
 QVariant TrackModel::data(const QModelIndex &index, int role) const {
     if (index.row() < 0 || index.row() >= m_visible.size())
         return {};
     const QString &path = m_paths[m_visible[index.row()]];
+    const TrackTags tags = m_info ? m_info->tags(path) : TrackTags();
     switch (role) {
     case TitleRole:
-        return titleOf(path);
-    case FolderRole: {
-        // Where in the library the track lives, empty when it's directly in it.
-        const QString folder = QDir(m_base).relativeFilePath(QFileInfo(path).absolutePath());
-        return folder == "." ? QString() : folder;
+        return tags.title.isEmpty() ? titleOf(path) : tags.title;
+    case SubtitleRole: {
+        QStringList parts;
+        if (!tags.artist.isEmpty())
+            parts << tags.artist;
+        if (const QString folder = folderOf(path); !folder.isEmpty())
+            parts << folder;
+        return parts.join(QStringLiteral("  ·  "));
     }
+    case FolderRole:
+        return folderOf(path);
     case PathRole:
         return path;
     case NumberRole:
         return index.row() + 1;
     case DurationRole:
-        return m_durations ? m_durations->duration(path) : qint64(-1);
+        return tags.duration;
+    case ArtistRole:
+        return tags.artist;
+    case AlbumRole:
+        return tags.album;
     }
     return {};
 }
 
 QHash<int, QByteArray> TrackModel::roleNames() const {
-    return {{TitleRole, "title"}, {FolderRole, "folder"}, {PathRole, "path"}, {NumberRole, "number"},
-            {DurationRole, "duration"}};
+    return {{TitleRole, "title"},   {SubtitleRole, "subtitle"}, {FolderRole, "folder"}, {PathRole, "path"},
+            {NumberRole, "number"}, {DurationRole, "duration"}, {ArtistRole, "artist"}, {AlbumRole, "album"}};
 }
 
-void TrackModel::setDurations(Durations *durations) {
-    m_durations = durations;
-    connect(durations, &Durations::known, this, &TrackModel::durationKnown);
+void TrackModel::setInfo(TrackInfo *info) {
+    m_info = info;
+    connect(info, &TrackInfo::known, this, &TrackModel::infoKnown);
 }
 
-void TrackModel::durationKnown(const QString &path) {
+void TrackModel::infoKnown(const QString &path) {
     const auto it = m_indexOf.constFind(path);
     if (it == m_indexOf.constEnd())
         return;
     const int row = m_rowOf.value(*it, -1);
     if (row >= 0)
-        emit dataChanged(index(row), index(row), {DurationRole});
+        emit dataChanged(index(row), index(row), {TitleRole, SubtitleRole, DurationRole, ArtistRole, AlbumRole});
 }
 
 qint64 TrackModel::totalDuration() const {
-    if (!m_durations || m_paths.isEmpty())
+    if (!m_info || m_paths.isEmpty())
         return -1;
     qint64 total = 0;
     for (const QString &path : m_paths) {
-        const qint64 length = m_durations->duration(path);
+        const qint64 length = m_info->duration(path);
         if (length < 0)
             return -1;
         total += length;
     }
     return total;
+}
+
+QStringList TrackModel::inAlbumOrder(const QStringList &paths, const TrackInfo *info) {
+    if (!info)
+        return paths;
+    QStringList ordered;
+    // The tracks come grouped by folder; sort each group on its own.
+    for (int start = 0; start < paths.size();) {
+        const QString folder = QFileInfo(paths[start]).absolutePath();
+        int end = start;
+        while (end < paths.size() && QFileInfo(paths[end]).absolutePath() == folder)
+            ++end;
+        QStringList group = paths.mid(start, end - start);
+        const bool numbered = std::all_of(group.begin(), group.end(), [&](const QString &path) {
+            return info->isKnown(path) && info->tags(path).track > 0;
+        });
+        if (numbered)
+            std::stable_sort(group.begin(), group.end(), [&](const QString &a, const QString &b) {
+                const TrackTags x = info->tags(a), y = info->tags(b);
+                return std::pair(x.disc, x.track) < std::pair(y.disc, y.track);
+            });
+        ordered << group;
+        start = end;
+    }
+    return ordered;
 }
 
 void TrackModel::setTracks(const QString &base, const QStringList &paths) {
@@ -384,14 +447,22 @@ void TrackModel::refilter() {
     m_visible.clear();
     const QStringList words = m_filter.split(' ', Qt::SkipEmptyParts);
     for (int i = 0; i < m_paths.size(); ++i) {
-        // Every word matches somewhere in the path below the library, so
-        // "beatles help" finds Help! in the Beatles folder.
-        const QString where = QDir(m_base).relativeFilePath(m_paths[i]);
+        if (words.isEmpty()) {
+            m_visible << i;
+            continue;
+        }
+        // Every word matches somewhere in the path below the library or the
+        // tags, so "beatles help" finds Help! in the Beatles folder.
+        QString where = QDir(m_base).relativeFilePath(m_paths[i]);
+        if (m_info) {
+            const TrackTags tags = m_info->tags(m_paths[i]);
+            where += ' ' + tags.title + ' ' + tags.artist + ' ' + tags.album;
+        }
         if (std::all_of(words.begin(), words.end(),
                         [&](const QString &w) { return where.contains(w, Qt::CaseInsensitive); }))
             m_visible << i;
     }
-    // Where each track shows, so a length that arrives finds its row at once.
+    // Where each track shows, so tags that arrive find their row at once.
     m_rowOf = QList<int>(m_paths.size(), -1);
     for (int row = 0; row < m_visible.size(); ++row)
         m_rowOf[m_visible[row]] = row;
@@ -402,10 +473,8 @@ QString TrackModel::pathAt(int row) const {
 }
 
 int TrackModel::rowOfPath(const QString &path) const {
-    for (int i = 0; i < m_visible.size(); ++i)
-        if (m_paths[m_visible[i]] == path)
-            return i;
-    return -1;
+    const auto it = m_indexOf.constFind(path);
+    return it == m_indexOf.constEnd() ? -1 : m_rowOf.value(*it, -1);
 }
 
 QStringList TrackModel::visiblePaths() const {

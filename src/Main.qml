@@ -8,11 +8,12 @@ ApplicationWindow {
     id: win
     width: 1180
     height: 760
-    minimumWidth: 820
-    minimumHeight: 520
+    minimumWidth: mini ? 420 : 820
+    minimumHeight: mini ? 140 : 520
     visible: true
     title: backend.currentPath !== "" ? backend.currentTitle + " — Crate" : "Crate"
     color: theme.background
+    font.pixelSize: px(14)
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -27,15 +28,27 @@ ApplicationWindow {
     readonly property color hover: Qt.alpha(theme.foreground, 0.05)
     readonly property int small: Math.min(4, theme.radius)
 
-    // Which side the keyboard moves through: 0 the libraries, 1 the tracks.
+    // Which side the keyboard moves through: 0 the libraries, 1 the tracks,
+    // 2 the Up Next panel while it shows.
     property int pane: 1
-    // The track the keyboard is on, which isn't always the one playing.
+    // The rows the keyboard is on, which aren't always the one playing.
     property int trackRow: 0
+    property int queueRow: 0
     property bool searching: false
+    property bool showQueue: false
+    // Only the bar, in a small window.
+    property bool mini: false
+    property size fullSize: Qt.size(1180, 760)
     // Single-key shortcuts are off while the search field has the keyboard.
     readonly property bool typing: searchField.activeFocus
-    readonly property int trackHeight: 52
-    readonly property int libraryHeight: 36
+    readonly property int trackHeight: px(52)
+    readonly property int libraryHeight: px(36)
+    readonly property int barHeight: px(96)
+
+    // Type and rows follow the desktop's text size.
+    function px(n) {
+        return Math.round(n * textSize.scale)
+    }
 
     function clock(ms) {
         void translator.language
@@ -64,6 +77,11 @@ ApplicationWindow {
         return n.toLocaleString(Qt.locale(), 'f', 0)
     }
 
+    function timeOfDay(when) {
+        void translator.language
+        return Qt.locale().toString(when, Qt.locale().timeFormat(Locale.ShortFormat))
+    }
+
     function problemText() {
         switch (backend.problem) {
         case "missing-library": return qsTr("The folder %1 doesn't exist any more.").arg(backend.problemDetail)
@@ -75,16 +93,53 @@ ApplicationWindow {
         return ""
     }
 
+    function noticeText(kind, n) {
+        switch (kind) {
+        case "queued": return qsTr("Added %Ln tracks to the queue", "", n)
+        case "play-next": return qsTr("%Ln tracks will play next", "", n)
+        case "copied": return qsTr("Copied the path")
+        case "sleep": return n === 0 ? qsTr("Sleep timer off")
+                           : n < 0 ? qsTr("Stopping after this track")
+                           : qsTr("Stopping in %Ln minutes", "", n)
+        case "slept": return qsTr("Paused by the sleep timer")
+        case "gain": return n === 0 ? qsTr("Volume leveling off")
+                          : n === 1 ? qsTr("Leveling each track's volume")
+                          : qsTr("Leveling each album's volume")
+        }
+        return ""
+    }
+
+    function sleepTip() {
+        if (backend.sleepMinutes < 0)
+            return qsTr("Stopping after this track (T)")
+        if (backend.sleepMinutes > 0)
+            return qsTr("Stopping at %1 (T)").arg(timeOfDay(backend.sleepEndsAt))
+        return qsTr("Sleep timer (T)")
+    }
+
+    function gainTip() {
+        return backend.replayGain === 1 ? qsTr("Leveling each track's volume (G)")
+             : backend.replayGain === 2 ? qsTr("Leveling each album's volume (G)")
+             : qsTr("Volume leveling (G)")
+    }
+
+    function paneCount() {
+        return showQueue ? 3 : 2
+    }
+
     function move(by) {
         if (pane === 0) {
             backend.selectLibrary(Math.max(0, Math.min(backend.libraries.count - 1, backend.selectedLibrary + by)))
-        } else if (backend.tracks.count > 0) {
+        } else if (pane === 1 && backend.tracks.count > 0) {
             trackRow = Math.max(0, Math.min(backend.tracks.count - 1, trackRow + by))
+        } else if (pane === 2 && backend.upNext.count > 0) {
+            queueRow = Math.max(0, Math.min(backend.upNext.count - 1, queueRow + by))
         }
     }
 
     function page() {
-        return Math.max(1, Math.floor((pane === 0 ? libraryList.height / libraryHeight : trackList.height / trackHeight)) - 1)
+        const list = pane === 0 ? libraryList : pane === 1 ? trackList : queueList
+        return Math.max(1, Math.floor(list.height / (pane === 0 ? libraryHeight : trackHeight)) - 1)
     }
 
     function left() {
@@ -111,9 +166,20 @@ ApplicationWindow {
             pane = 1
             trackRow = 0
             backend.playTrack(0)
-        } else {
+        } else if (pane === 1) {
             backend.playTrack(trackRow)
+        } else {
+            backend.playFromQueue(queueRow)
+            queueRow = 0
         }
+    }
+
+    // A on a track or library adds it to the queue; Shift+A plays it next.
+    function enqueue(next) {
+        if (pane === 0)
+            backend.queueLibrary(backend.selectedLibrary, next)
+        else if (pane === 1)
+            backend.queueTrack(trackRow, next)
     }
 
     function openSearch() {
@@ -128,31 +194,65 @@ ApplicationWindow {
         win.contentItem.forceActiveFocus()
     }
 
+    function toggleQueue() {
+        showQueue = !showQueue
+        queueRow = 0
+        if (!showQueue && pane === 2)
+            pane = 1
+    }
+
+    function toggleMini() {
+        if (!mini) {
+            fullSize = Qt.size(width, height)
+            mini = true
+            // A floating window takes this size; a tiled one keeps its tile.
+            width = 560
+            height = px(150)
+        } else {
+            mini = false
+            width = fullSize.width
+            height = fullSize.height
+        }
+    }
+
+    // The actions menu for the row the keyboard is on.
+    function openMenu() {
+        if (pane === 0 && backend.libraries.count > 0)
+            actions.show("library", backend.selectedLibrary, "", libraryList.currentItemAt(backend.selectedLibrary))
+        else if (pane === 1 && backend.tracks.count > 0)
+            actions.show("track", trackRow, "", trackList.itemAtIndex(trackRow))
+        else if (pane === 2 && backend.upNext.count > 0)
+            actions.show("queue", queueRow, "", queueList.itemAtIndex(queueRow))
+    }
+
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: backend.togglePlay() }
-    Shortcut { sequence: "Return"; enabled: !win.typing; onActivated: win.activate() }
-    Shortcut { sequence: "Enter"; enabled: !win.typing; onActivated: win.activate() }
-    Shortcut { sequence: "Tab"; enabled: !win.typing; onActivated: win.pane = 1 - win.pane }
-    Shortcut { sequence: "Backtab"; enabled: !win.typing; onActivated: win.pane = 1 - win.pane }
-    Shortcut { sequence: "Up"; enabled: !win.typing; onActivated: win.move(-1) }
-    Shortcut { sequence: "Down"; enabled: !win.typing; onActivated: win.move(1) }
-    Shortcut { sequence: "PgUp"; enabled: !win.typing; onActivated: win.move(-win.page()) }
-    Shortcut { sequence: "PgDown"; enabled: !win.typing; onActivated: win.move(win.page()) }
-    Shortcut { sequence: "Home"; enabled: !win.typing; onActivated: win.move(-1000000) }
-    Shortcut { sequence: "End"; enabled: !win.typing; onActivated: win.move(1000000) }
+    Shortcut { sequence: "Return"; enabled: !win.typing && !win.mini; onActivated: win.activate() }
+    Shortcut { sequence: "Enter"; enabled: !win.typing && !win.mini; onActivated: win.activate() }
+    Shortcut { sequence: "Tab"; enabled: !win.typing && !win.mini; onActivated: win.pane = (win.pane + 1) % win.paneCount() }
+    Shortcut {
+        sequence: "Backtab"; enabled: !win.typing && !win.mini
+        onActivated: win.pane = (win.pane + win.paneCount() - 1) % win.paneCount()
+    }
+    Shortcut { sequence: "Up"; enabled: !win.typing && !win.mini; onActivated: win.move(-1) }
+    Shortcut { sequence: "Down"; enabled: !win.typing && !win.mini; onActivated: win.move(1) }
+    Shortcut { sequence: "PgUp"; enabled: !win.typing && !win.mini; onActivated: win.move(-win.page()) }
+    Shortcut { sequence: "PgDown"; enabled: !win.typing && !win.mini; onActivated: win.move(win.page()) }
+    Shortcut { sequence: "Home"; enabled: !win.typing && !win.mini; onActivated: win.move(-1000000) }
+    Shortcut { sequence: "End"; enabled: !win.typing && !win.mini; onActivated: win.move(1000000) }
     // Left and Right fold the library tree while it has the keyboard, which
     // mirrors in a right-to-left language, and seek otherwise, along the
     // timeline, which doesn't.
     Shortcut {
         sequence: "Left"; enabled: !win.typing
-        onActivated: win.pane === 0 ? (win.rightToLeft ? win.right() : win.left()) : backend.seekBy(-5000)
+        onActivated: win.pane === 0 && !win.mini ? (win.rightToLeft ? win.right() : win.left()) : backend.seekBy(-5000)
     }
     Shortcut {
         sequence: "Right"; enabled: !win.typing
-        onActivated: win.pane === 0 ? (win.rightToLeft ? win.left() : win.right()) : backend.seekBy(5000)
+        onActivated: win.pane === 0 && !win.mini ? (win.rightToLeft ? win.left() : win.right()) : backend.seekBy(5000)
     }
     Shortcut { sequence: "Shift+Left"; enabled: !win.typing; onActivated: backend.seekBy(-30000) }
     Shortcut { sequence: "Shift+Right"; enabled: !win.typing; onActivated: backend.seekBy(30000) }
@@ -163,10 +263,22 @@ ApplicationWindow {
     Shortcut { sequences: ["+", "="]; enabled: !win.typing; onActivated: backend.changeVolume(0.05) }
     Shortcut { sequence: "-"; enabled: !win.typing; onActivated: backend.changeVolume(-0.05) }
     Shortcut { sequence: "M"; enabled: !win.typing; onActivated: backend.muted = !backend.muted }
+    Shortcut { sequence: "Ctrl+M"; onActivated: win.toggleMini() }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: backend.chooseLibrary() }
     Shortcut { sequence: "F5"; onActivated: backend.rescan() }
-    Shortcut { sequence: "/"; enabled: !win.typing; onActivated: win.openSearch() }
-    Shortcut { sequences: [StandardKey.Find]; onActivated: win.openSearch() }
+    Shortcut { sequence: "L"; enabled: !win.typing; onActivated: { if (win.mini) win.toggleMini(); win.pane = 1; backend.revealCurrent() } }
+    Shortcut { sequence: "U"; enabled: !win.typing && !win.mini; onActivated: win.toggleQueue() }
+    Shortcut { sequence: "A"; enabled: !win.typing && !win.mini; onActivated: win.enqueue(false) }
+    Shortcut { sequence: "Shift+A"; enabled: !win.typing && !win.mini; onActivated: win.enqueue(true) }
+    Shortcut {
+        sequence: "Delete"; enabled: !win.typing && win.pane === 2
+        onActivated: if (win.queueRow > 0) backend.removeFromQueue(win.queueRow)
+    }
+    Shortcut { sequence: "G"; enabled: !win.typing; onActivated: backend.cycleReplayGain() }
+    Shortcut { sequence: "T"; enabled: !win.typing; onActivated: backend.cycleSleep() }
+    Shortcut { sequences: ["Menu", "Shift+F10"]; enabled: !win.typing && !win.mini; onActivated: win.openMenu() }
+    Shortcut { sequence: "/"; enabled: !win.typing && !win.mini; onActivated: win.openSearch() }
+    Shortcut { sequences: [StandardKey.Find]; enabled: !win.mini; onActivated: win.openSearch() }
     Shortcut {
         sequence: "Escape"; enabled: !win.typing
         onActivated: backend.filter !== "" ? win.closeSearch() : backend.clearProblem()
@@ -183,10 +295,21 @@ ApplicationWindow {
         }
     }
     Connections {
+        target: backend.upNext
+        function onModelReset() { win.queueRow = Math.min(win.queueRow, Math.max(0, backend.upNext.count - 1)) }
+    }
+    Connections {
         target: backend
         function onSelectedLibraryChanged() { libraryList.positionViewAtIndex(backend.selectedLibrary, ListView.Contain) }
+        function onRevealed(path) {
+            const row = backend.tracks.rowOfPath(path)
+            if (row >= 0)
+                win.trackRow = row
+        }
+        function onNotice(kind, n) { toast.show(win.noticeText(kind, n)) }
     }
     onTrackRowChanged: trackList.positionViewAtIndex(trackRow, ListView.Contain)
+    onQueueRowChanged: queueList.positionViewAtIndex(queueRow, ListView.Contain)
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -198,6 +321,7 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
+            visible: !win.mini
 
             RowLayout {
                 Layout.fillWidth: true
@@ -206,7 +330,7 @@ ApplicationWindow {
 
                 // The library tree.
                 Rectangle {
-                    Layout.preferredWidth: 292
+                    Layout.preferredWidth: win.px(292)
                     Layout.fillHeight: true
                     color: win.sidebar
 
@@ -227,7 +351,7 @@ ApplicationWindow {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignLeft
                                 text: qsTr("Library")
-                                font.pixelSize: 11
+                                font.pixelSize: win.px(11)
                                 font.bold: true
                                 font.letterSpacing: 1.2
                                 font.capitalization: Font.AllUppercase
@@ -261,10 +385,13 @@ ApplicationWindow {
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar {}
 
+                            function currentItemAt(row) { return itemAtIndex(row) }
+
                             delegate: Item {
                                 id: libraryRow
                                 required property int index
                                 required property string name
+                                required property string path
                                 required property int depth
                                 required property int trackCount
                                 required property bool hasChildren
@@ -295,11 +422,17 @@ ApplicationWindow {
                                     id: libraryHover
                                     anchors.fill: parent
                                     hoverEnabled: true
-                                    onClicked: {
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
                                         win.pane = 0
                                         backend.selectLibrary(libraryRow.index)
+                                        if (mouse.button === Qt.RightButton)
+                                            actions.show("library", libraryRow.index, libraryRow.path, libraryRow)
                                     }
-                                    onDoubleClicked: backend.toggleLibrary(libraryRow.index)
+                                    onDoubleClicked: mouse => {
+                                        if (mouse.button === Qt.LeftButton)
+                                            backend.toggleLibrary(libraryRow.index)
+                                    }
                                 }
                                 RowLayout {
                                     anchors.fill: parent
@@ -331,7 +464,7 @@ ApplicationWindow {
                                     // The count, in a pill that takes the accent when selected.
                                     Rectangle {
                                         Layout.preferredWidth: Math.max(24, countLabel.implicitWidth + 12)
-                                        Layout.preferredHeight: 20
+                                        Layout.preferredHeight: countLabel.implicitHeight + 6
                                         radius: Math.min(10, theme.radius)
                                         color: libraryRow.current ? Qt.alpha(theme.accent, 0.22) : Qt.alpha(theme.foreground, 0.06)
                                         Label {
@@ -339,7 +472,7 @@ ApplicationWindow {
                                             anchors.centerIn: parent
                                             text: win.count(libraryRow.trackCount)
                                             color: libraryRow.current ? theme.accent : win.secondary
-                                            font.pixelSize: 11
+                                            font.pixelSize: win.px(11)
                                             font.bold: libraryRow.current
                                         }
                                     }
@@ -365,8 +498,8 @@ ApplicationWindow {
                     color: win.divider
                 }
 
-                // The selected library: its cover and name over a blur of
-                // the cover, then its tracks.
+                // The selected library, or the search: its cover and name
+                // over a blur of the cover, then its tracks.
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
@@ -380,7 +513,7 @@ ApplicationWindow {
                             id: hero
                             objectName: "hero"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 232
+                            Layout.preferredHeight: heroRow.implicitHeight + 46
                             visible: backend.libraries.count > 0
 
                             Rectangle {
@@ -393,7 +526,7 @@ ApplicationWindow {
                             Image {
                                 id: heroArt
                                 anchors.fill: parent
-                                source: backend.selectedArtUrl
+                                source: backend.filter === "" ? backend.selectedArtUrl : ""
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
                                 sourceSize: Qt.size(160, 160)
@@ -407,7 +540,7 @@ ApplicationWindow {
                                 blur: 1.0
                                 blurMax: 64
                                 saturation: 0.15
-                                opacity: heroArt.status === Image.Ready && backend.selectedArtUrl !== "" ? (theme.light ? 0.45 : 0.55) : 0
+                                opacity: heroArt.status === Image.Ready && backend.filter === "" && backend.selectedArtUrl !== "" ? (theme.light ? 0.45 : 0.55) : 0
                                 Behavior on opacity { NumberAnimation { duration: 300 } }
                             }
                             // Fades the blur into the page, so the list
@@ -422,18 +555,21 @@ ApplicationWindow {
                             }
 
                             RowLayout {
-                                anchors.fill: parent
+                                id: heroRow
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
                                 anchors.leftMargin: 28
                                 anchors.rightMargin: 24
-                                anchors.topMargin: 28
                                 anchors.bottomMargin: 18
                                 spacing: 24
 
                                 CoverArt {
                                     objectName: "libraryArt"
-                                    Layout.preferredWidth: 172
-                                    Layout.preferredHeight: 172
+                                    Layout.preferredWidth: win.px(172)
+                                    Layout.preferredHeight: win.px(172)
                                     Layout.alignment: Qt.AlignBottom
+                                    visible: backend.filter === ""
                                     source: backend.selectedArtUrl
                                     radius: theme.radius
                                     layer.enabled: true
@@ -454,9 +590,10 @@ ApplicationWindow {
                                     Label {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignLeft
-                                        text: backend.selectedTrail.length > 0 ? backend.selectedTrail.join(win.rightToLeft ? "  ‹  " : "  ›  ")
-                                                                               : qsTr("Library")
-                                        font.pixelSize: 12
+                                        text: backend.filter !== "" ? qsTr("Searching all of %1").arg(backend.libraryName)
+                                            : backend.selectedTrail.length > 0 ? backend.selectedTrail.join(win.rightToLeft ? "  ‹  " : "  ›  ")
+                                            : qsTr("Library")
+                                        font.pixelSize: win.px(12)
                                         font.bold: true
                                         font.letterSpacing: 0.6
                                         color: win.secondary
@@ -466,11 +603,11 @@ ApplicationWindow {
                                         objectName: "libraryName"
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignLeft
-                                        text: backend.selectedName
-                                        font.pixelSize: 38
+                                        text: backend.filter !== "" ? "“" + backend.filter + "”" : backend.selectedName
+                                        font.pixelSize: win.px(38)
                                         font.weight: Font.Black
                                         fontSizeMode: Text.HorizontalFit
-                                        minimumPixelSize: 22
+                                        minimumPixelSize: win.px(22)
                                         elide: Text.ElideRight
                                         color: theme.colors.bright_foreground || theme.foreground
                                     }
@@ -533,7 +670,7 @@ ApplicationWindow {
                                                 spacing: 6
                                                 Glyph {
                                                     glyph: "play"
-                                                    size: 18
+                                                    size: win.px(18)
                                                     color: theme.accentForeground
                                                 }
                                                 Label {
@@ -555,7 +692,7 @@ ApplicationWindow {
                                                 spacing: 6
                                                 Glyph {
                                                     glyph: "shuffle"
-                                                    size: 16
+                                                    size: win.px(16)
                                                 }
                                                 Label {
                                                     text: shuffleAllButton.text
@@ -570,7 +707,7 @@ ApplicationWindow {
                                     Layout.alignment: Qt.AlignBottom
                                     glyph: "search"
                                     active: win.searching || backend.filter !== ""
-                                    tip: qsTr("Search this library (/)")
+                                    tip: qsTr("Search the whole library (/)")
                                     onClicked: win.searching || backend.filter !== "" ? win.closeSearch() : win.openSearch()
                                 }
                             }
@@ -617,7 +754,7 @@ ApplicationWindow {
                             Layout.rightMargin: 20
                             Layout.topMargin: 10
                             visible: win.searching || backend.filter !== ""
-                            placeholderText: qsTr("Search this library")
+                            placeholderText: qsTr("Search the whole library")
                             text: backend.filter
                             Material.roundedScale: theme.radius
                             onTextEdited: backend.filter = text
@@ -654,11 +791,28 @@ ApplicationWindow {
                                 ScrollBar.vertical: ScrollBar {}
                                 footer: Item { height: 12 }
 
+                                // Search results come in groups, by the folder they're in.
+                                section.property: backend.filter !== "" ? "folder" : ""
+                                section.criteria: ViewSection.FullString
+                                section.delegate: Label {
+                                    required property string section
+                                    width: ListView.view.width
+                                    horizontalAlignment: Text.AlignLeft
+                                    topPadding: 14
+                                    bottomPadding: 4
+                                    leftPadding: 10
+                                    text: section !== "" ? section : backend.libraryName
+                                    font.pixelSize: win.px(12)
+                                    font.bold: true
+                                    color: win.secondary
+                                    elide: Text.ElideMiddle
+                                }
+
                                 delegate: Item {
                                     id: trackItem
                                     required property int index
                                     required property string title
-                                    required property string folder
+                                    required property string subtitle
                                     required property string path
                                     required property real duration
                                     readonly property bool current: index === win.trackRow
@@ -688,11 +842,17 @@ ApplicationWindow {
                                         id: trackHover
                                         anchors.fill: parent
                                         hoverEnabled: true
-                                        onClicked: {
+                                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                        onClicked: mouse => {
                                             win.pane = 1
                                             win.trackRow = trackItem.index
+                                            if (mouse.button === Qt.RightButton)
+                                                actions.show("track", trackItem.index, trackItem.path, trackItem)
                                         }
-                                        onDoubleClicked: backend.playTrack(trackItem.index)
+                                        onDoubleClicked: mouse => {
+                                            if (mouse.button === Qt.LeftButton)
+                                                backend.playTrack(trackItem.index)
+                                        }
                                     }
                                     RowLayout {
                                         anchors.fill: parent
@@ -702,14 +862,14 @@ ApplicationWindow {
 
                                         // The number, the playing bars, or a play button under the pointer.
                                         Item {
-                                            Layout.preferredWidth: 40
+                                            Layout.preferredWidth: win.px(40)
                                             Layout.fillHeight: true
                                             Label {
                                                 anchors.centerIn: parent
                                                 visible: !trackItem.nowPlaying && !trackHover.containsMouse
                                                 text: win.count(trackItem.index + 1)
                                                 color: win.secondary
-                                                font.pixelSize: 12
+                                                font.pixelSize: win.px(12)
                                             }
                                             PlayingBars {
                                                 anchors.centerIn: parent
@@ -739,20 +899,20 @@ ApplicationWindow {
                                             Label {
                                                 Layout.fillWidth: true
                                                 horizontalAlignment: Text.AlignLeft
-                                                visible: trackItem.folder !== ""
-                                                text: trackItem.folder
+                                                visible: trackItem.subtitle !== ""
+                                                text: trackItem.subtitle
                                                 elide: Text.ElideMiddle
                                                 color: win.secondary
-                                                font.pixelSize: 12
+                                                font.pixelSize: win.px(12)
                                             }
                                         }
                                         Label {
                                             objectName: "duration:" + trackItem.title
-                                            Layout.minimumWidth: 44
+                                            Layout.minimumWidth: win.px(44)
                                             horizontalAlignment: Text.AlignRight
                                             text: trackItem.duration >= 0 ? win.clock(trackItem.duration) : ""
                                             color: trackItem.nowPlaying ? theme.accent : win.secondary
-                                            font.pixelSize: 12
+                                            font.pixelSize: win.px(12)
                                         }
                                     }
                                 }
@@ -784,7 +944,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignHCenter
                                     wrapMode: Text.Wrap
-                                    font.pixelSize: 22
+                                    font.pixelSize: win.px(22)
                                     font.bold: true
                                     text: backend.libraryPath === "" ? qsTr("Pick a folder of music")
                                         : backend.scanning && backend.libraries.count === 0 ? qsTr("Looking for music…")
@@ -821,36 +981,188 @@ ApplicationWindow {
                         }
                     }
                 }
+
+                Rectangle {
+                    Layout.preferredWidth: 1
+                    Layout.fillHeight: true
+                    visible: win.showQueue
+                    color: win.divider
+                }
+
+                // Up Next: what's playing, then what comes after it.
+                Rectangle {
+                    objectName: "upNext"
+                    Layout.preferredWidth: win.px(320)
+                    Layout.fillHeight: true
+                    visible: win.showQueue
+                    color: win.sidebar
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.topMargin: 14
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        anchors.bottomMargin: 10
+                        spacing: 6
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 10
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: qsTr("Up Next")
+                                font.pixelSize: win.px(11)
+                                font.bold: true
+                                font.letterSpacing: 1.2
+                                font.capitalization: Font.AllUppercase
+                                color: win.secondary
+                            }
+                            Label {
+                                text: backend.upNext.count > 1 ? win.count(backend.upNext.count - 1) : ""
+                                font.pixelSize: win.px(11)
+                                color: win.secondary
+                            }
+                            IconButton {
+                                glyph: "close"
+                                size: 16
+                                icon.color: win.secondary
+                                tip: qsTr("Close (U)")
+                                onClicked: win.toggleQueue()
+                            }
+                        }
+
+                        ListView {
+                            id: queueList
+                            objectName: "queue"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 2
+                            model: backend.upNext
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar {}
+
+                            section.property: "current"
+                            section.delegate: Label {
+                                required property string section
+                                width: ListView.view.width
+                                horizontalAlignment: Text.AlignLeft
+                                topPadding: section === "true" ? 2 : 14
+                                bottomPadding: 4
+                                leftPadding: 10
+                                text: section === "true" ? qsTr("Now playing") : qsTr("Next")
+                                font.pixelSize: win.px(11)
+                                font.bold: true
+                                color: win.secondary
+                            }
+
+                            delegate: Item {
+                                id: queueItem
+                                required property int index
+                                required property string title
+                                required property string subtitle
+                                required property string path
+                                required property real duration
+                                required property bool current
+                                readonly property bool selected: index === win.queueRow
+                                readonly property bool focused: selected && win.pane === 2
+
+                                width: ListView.view.width
+                                height: win.px(48)
+
+                                Rectangle {
+                                    anchors.fill: parent
+                                    radius: win.small
+                                    color: queueItem.focused ? win.selection
+                                         : queueHover.containsMouse ? win.hover : "transparent"
+                                }
+                                MouseArea {
+                                    id: queueHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: mouse => {
+                                        win.pane = 2
+                                        win.queueRow = queueItem.index
+                                        if (mouse.button === Qt.RightButton)
+                                            actions.show("queue", queueItem.index, queueItem.path, queueItem)
+                                    }
+                                    onDoubleClicked: mouse => {
+                                        if (mouse.button === Qt.LeftButton)
+                                            backend.playFromQueue(queueItem.index)
+                                    }
+                                }
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 4
+                                    spacing: 8
+
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 0
+                                        Label {
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignLeft
+                                            text: queueItem.title
+                                            elide: Text.ElideRight
+                                            color: queueItem.current ? theme.accent : theme.foreground
+                                            font.weight: queueItem.current ? Font.DemiBold : Font.Normal
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignLeft
+                                            text: queueItem.subtitle
+                                            elide: Text.ElideRight
+                                            color: win.secondary
+                                            font.pixelSize: win.px(12)
+                                        }
+                                    }
+                                    Label {
+                                        visible: !queueHover.containsMouse || queueItem.current
+                                        text: queueItem.duration >= 0 ? win.clock(queueItem.duration) : ""
+                                        color: win.secondary
+                                        font.pixelSize: win.px(12)
+                                    }
+                                    IconButton {
+                                        visible: queueHover.containsMouse && !queueItem.current
+                                        glyph: "close"
+                                        size: 16
+                                        icon.color: win.secondary
+                                        tip: qsTr("Remove from the queue (Delete)")
+                                        onClicked: backend.removeFromQueue(queueItem.index)
+                                    }
+                                }
+                            }
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            Layout.margins: 10
+                            visible: backend.upNext.count <= 1
+                            horizontalAlignment: Text.AlignLeft
+                            wrapMode: Text.Wrap
+                            color: win.secondary
+                            text: qsTr("Nothing after this. A adds the selected track or library to the queue, Shift+A plays it next.")
+                        }
+                    }
+                }
             }
 
             // What's playing: its cover and name, the controls in the middle,
-            // and the volume, over a faint blur of the cover.
+            // and the rest, over a faint blur of the cover.
             Rectangle {
                 objectName: "nowPlayingBar"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 96
+                Layout.preferredHeight: win.barHeight
                 color: win.sidebar
                 clip: true
 
-                Image {
-                    id: barArt
+                BlurredArt {
                     anchors.fill: parent
                     source: backend.artUrl
-                    fillMode: Image.PreserveAspectCrop
-                    asynchronous: true
-                    sourceSize: Qt.size(160, 160)
-                    visible: false
-                }
-                MultiEffect {
-                    anchors.fill: parent
-                    source: barArt
-                    autoPaddingEnabled: false
-                    blurEnabled: true
-                    blur: 1.0
-                    blurMax: 64
-                    saturation: 0.1
-                    opacity: barArt.status === Image.Ready && backend.artUrl !== "" ? (theme.light ? 0.18 : 0.22) : 0
-                    Behavior on opacity { NumberAnimation { duration: 300 } }
+                    strength: theme.light ? 0.18 : 0.22
                 }
                 Rectangle {
                     anchors.top: parent.top
@@ -863,11 +1175,11 @@ ApplicationWindow {
                     id: bar
                     anchors.fill: parent
                     anchors.leftMargin: 14
-                    anchors.rightMargin: 20
+                    anchors.rightMargin: 16
                     spacing: 16
                     readonly property real side: (width - 32) * 0.3
 
-                    // The track.
+                    // The track; clicking it goes to it in the library.
                     RowLayout {
                         Layout.preferredWidth: bar.side
                         Layout.maximumWidth: bar.side
@@ -875,11 +1187,16 @@ ApplicationWindow {
 
                         CoverArt {
                             objectName: "nowPlayingArt"
-                            Layout.preferredWidth: 68
-                            Layout.preferredHeight: 68
+                            Layout.preferredWidth: win.barHeight - 28
+                            Layout.preferredHeight: win.barHeight - 28
                             source: backend.artUrl
                             radius: win.small
                             visible: backend.currentPath !== ""
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: { win.pane = 1; backend.revealCurrent() }
+                            }
                         }
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -891,7 +1208,18 @@ ApplicationWindow {
                                 text: backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing")
                                 color: backend.currentPath !== "" ? theme.foreground : win.secondary
                                 font.weight: backend.currentPath !== "" ? Font.DemiBold : Font.Normal
+                                font.underline: titleHover.containsMouse && backend.currentPath !== ""
                                 elide: Text.ElideRight
+                                MouseArea {
+                                    id: titleHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: backend.currentPath !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                    onClicked: { win.pane = 1; backend.revealCurrent() }
+                                }
+                                ToolTip.visible: titleHover.containsMouse && backend.currentPath !== ""
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Show in the library (L)")
                             }
                             Label {
                                 Layout.fillWidth: true
@@ -899,126 +1227,81 @@ ApplicationWindow {
                                 visible: text !== ""
                                 text: [backend.currentArtist, backend.currentAlbum].filter(s => s !== "").join(" — ")
                                 color: win.secondary
-                                font.pixelSize: 12
+                                font.pixelSize: win.px(12)
                                 elide: Text.ElideRight
                             }
                         }
                     }
 
-                    // The controls over the seek bar. Playback controls and
-                    // timelines read left to right in every language.
-                    ColumnLayout {
+                    Transport {
                         Layout.fillWidth: true
-                        spacing: 0
-                        LayoutMirroring.enabled: false
-                        LayoutMirroring.childrenInherit: true
-
-                        RowLayout {
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 6
-
-                            IconButton {
-                                objectName: "shuffleButton"
-                                glyph: "shuffle"
-                                size: 18
-                                active: backend.shuffle
-                                icon.color: backend.shuffle ? theme.accent : win.secondary
-                                tip: qsTr("Shuffle (S)")
-                                onClicked: backend.shuffle = !backend.shuffle
-                            }
-                            IconButton {
-                                glyph: "previous"
-                                tip: qsTr("Previous (P)")
-                                onClicked: backend.previous()
-                            }
-                            // The one round thing: a circle at any rounding.
-                            RoundButton {
-                                id: playButton
-                                objectName: "playButton"
-                                Layout.preferredWidth: 52
-                                Layout.preferredHeight: 52
-                                highlighted: true
-                                focusPolicy: Qt.NoFocus
-                                Material.elevation: 0
-                                icon.source: backend.playing ? "qrc:/icons/pause.svg" : "qrc:/icons/play.svg"
-                                icon.width: 22
-                                icon.height: 22
-                                icon.color: theme.accentForeground
-                                scale: pressed ? 0.94 : hovered ? 1.05 : 1
-                                Behavior on scale { NumberAnimation { duration: 100 } }
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Play or pause (Space)")
-                                onClicked: backend.togglePlay()
-                            }
-                            IconButton {
-                                glyph: "next"
-                                tip: qsTr("Next (N)")
-                                onClicked: backend.next()
-                            }
-                            IconButton {
-                                objectName: "repeatButton"
-                                glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
-                                size: 18
-                                icon.color: backend.repeat !== 0 ? theme.accent : win.secondary
-                                tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
-                                   : backend.repeat === 1 ? qsTr("Repeating the library (R)")
-                                   : qsTr("Repeat (R)")
-                                onClicked: backend.cycleRepeat()
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.maximumWidth: 640
-                            Layout.alignment: Qt.AlignHCenter
-                            spacing: 10
-
-                            Label {
-                                objectName: "position"
-                                Layout.minimumWidth: 40
-                                horizontalAlignment: Text.AlignRight
-                                text: win.clock(backend.position)
-                                color: win.secondary
-                                font.pixelSize: 11
-                            }
-                            SeekBar {
-                                id: seekBar
-                                objectName: "seek"
-                                Layout.fillWidth: true
-                                from: 0
-                                to: Math.max(1, backend.duration)
-                                value: backend.position
-                                enabled: backend.duration > 0
-                                onMoved: backend.seek(value)
-                            }
-                            Label {
-                                Layout.minimumWidth: 40
-                                horizontalAlignment: Text.AlignLeft
-                                text: win.clock(backend.duration)
-                                color: win.secondary
-                                font.pixelSize: 11
-                            }
-                        }
                     }
 
-                    // The volume.
+                    // Sleep, leveling, the queue, the mini player, and the volume.
                     RowLayout {
                         Layout.preferredWidth: bar.side
                         Layout.maximumWidth: bar.side
-                        spacing: 4
+                        spacing: 2
 
                         Item { Layout.fillWidth: true }
+                        Label {
+                            objectName: "sleepLabel"
+                            visible: backend.sleepMinutes !== 0
+                            text: backend.sleepMinutes < 0 ? qsTr("End of track") : win.timeOfDay(backend.sleepEndsAt)
+                            color: theme.accent
+                            font.pixelSize: win.px(11)
+                            font.bold: true
+                        }
                         IconButton {
+                            objectName: "sleepButton"
+                            Layout.preferredWidth: 38
+                            glyph: "sleep"
+                            size: 17
+                            icon.color: backend.sleepMinutes !== 0 ? theme.accent : win.secondary
+                            tip: win.sleepTip()
+                            onClicked: backend.cycleSleep()
+                        }
+                        IconButton {
+                            objectName: "gainButton"
+                            Layout.preferredWidth: 38
+                            glyph: "gain"
+                            size: 17
+                            icon.color: backend.replayGain !== 0 ? theme.accent : win.secondary
+                            tip: win.gainTip()
+                            onClicked: backend.cycleReplayGain()
+                        }
+                        IconButton {
+                            objectName: "queueButton"
+                            Layout.preferredWidth: 38
+                            glyph: "queue"
+                            size: 18
+                            icon.color: win.showQueue ? theme.accent : win.secondary
+                            tip: qsTr("Up Next (U)")
+                            onClicked: win.toggleQueue()
+                        }
+                        IconButton {
+                            Layout.preferredWidth: 38
+                            glyph: "mini"
+                            size: 17
+                            icon.color: win.secondary
+                            tip: qsTr("Mini player (Ctrl+M)")
+                            onClicked: win.toggleMini()
+                        }
+                        IconButton {
+                            Layout.preferredWidth: 38
+                            Layout.leftMargin: 4
                             glyph: backend.muted || backend.volume === 0 ? "mute" : "volume"
                             size: 18
                             icon.color: win.secondary
                             tip: qsTr("Mute (M)")
                             onClicked: backend.muted = !backend.muted
                         }
+                        // The slider gives way first when the bar is narrow.
                         SeekBar {
                             objectName: "volume"
-                            Layout.preferredWidth: 120
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 44
+                            Layout.maximumWidth: 110
                             from: 0
                             to: 1
                             value: backend.muted ? 0 : backend.volume
@@ -1027,6 +1310,185 @@ ApplicationWindow {
                     }
                 }
             }
+        }
+
+        // The mini player: the cover, the track, and the controls, alone.
+        Rectangle {
+            objectName: "miniPlayer"
+            anchors.fill: parent
+            visible: win.mini
+            color: win.sidebar
+            clip: true
+
+            BlurredArt {
+                anchors.fill: parent
+                source: backend.artUrl
+                strength: theme.light ? 0.3 : 0.4
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 14
+
+                CoverArt {
+                    Layout.preferredWidth: Math.min(parent.height, win.px(120))
+                    Layout.preferredHeight: Math.min(parent.height, win.px(120))
+                    source: backend.artUrl
+                    radius: win.small
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    spacing: 2
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing")
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                visible: text !== ""
+                                text: [backend.currentArtist, backend.currentAlbum].filter(s => s !== "").join(" — ")
+                                color: win.secondary
+                                font.pixelSize: win.px(12)
+                                elide: Text.ElideRight
+                            }
+                        }
+                        IconButton {
+                            Layout.alignment: Qt.AlignTop
+                            glyph: "expand"
+                            size: 16
+                            icon.color: win.secondary
+                            tip: qsTr("Full window (Ctrl+M)")
+                            onClicked: win.toggleMini()
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    Transport {
+                        Layout.fillWidth: true
+                        compact: true
+                    }
+                }
+            }
+        }
+
+        // A brief note for things done that show nowhere else.
+        Rectangle {
+            id: toast
+            objectName: "toast"
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: (win.mini ? 0 : win.barHeight) + 16
+            width: Math.min(toastLabel.implicitWidth + 32, parent.width - 32)
+            height: toastLabel.implicitHeight + 18
+            radius: Math.min(theme.radius, height / 2)
+            color: theme.colors.bright_foreground || theme.foreground
+            opacity: 0
+            visible: opacity > 0
+            property alias text: toastLabel.text
+
+            function show(text) {
+                if (text === "")
+                    return
+                toastLabel.text = text
+                opacity = 1
+                toastTimer.restart()
+            }
+
+            Behavior on opacity { NumberAnimation { duration: 180 } }
+            Timer {
+                id: toastTimer
+                interval: 2200
+                onTriggered: toast.opacity = 0
+            }
+            Label {
+                id: toastLabel
+                anchors.centerIn: parent
+                width: Math.min(implicitWidth, toast.parent.width - 64)
+                elide: Text.ElideRight
+                color: theme.background
+                font.weight: Font.DemiBold
+            }
+        }
+    }
+
+    // Actions on a library, a track, or a queued track: by right-click, or
+    // the Menu key on the row the keyboard is on.
+    Menu {
+        id: actions
+        objectName: "actions"
+        property string kind
+        property int row: -1
+        property string path
+
+        function show(kind, row, path, near) {
+            actions.kind = kind
+            actions.row = row
+            actions.path = path !== "" ? path
+                         : kind === "library" ? (near ? near.path : "")
+                         : near ? near.path : ""
+            if (near)
+                popup(near, near.width / 3, near.height / 2)
+            else
+                popup()
+        }
+
+        Material.roundedScale: theme.radius
+
+        MenuItem {
+            text: qsTr("Play")
+            onTriggered: actions.kind === "library" ? backend.playLibrary(actions.row, false)
+                       : actions.kind === "track" ? backend.playTrack(actions.row)
+                       : backend.playFromQueue(actions.row)
+        }
+        MenuItem {
+            text: qsTr("Shuffle")
+            visible: actions.kind === "library"
+            height: visible ? implicitHeight : 0
+            onTriggered: backend.playLibrary(actions.row, true)
+        }
+        MenuItem {
+            text: qsTr("Play next")
+            visible: actions.kind !== "queue"
+            height: visible ? implicitHeight : 0
+            onTriggered: actions.kind === "library" ? backend.queueLibrary(actions.row, true) : backend.queueTrack(actions.row, true)
+        }
+        MenuItem {
+            text: qsTr("Add to queue")
+            visible: actions.kind !== "queue"
+            height: visible ? implicitHeight : 0
+            onTriggered: actions.kind === "library" ? backend.queueLibrary(actions.row, false) : backend.queueTrack(actions.row, false)
+        }
+        MenuItem {
+            text: qsTr("Remove from the queue")
+            visible: actions.kind === "queue" && actions.row > 0
+            height: visible ? implicitHeight : 0
+            onTriggered: backend.removeFromQueue(actions.row)
+        }
+        MenuSeparator {}
+        MenuItem {
+            text: qsTr("Show in the library")
+            visible: actions.kind !== "library"
+            height: visible ? implicitHeight : 0
+            onTriggered: { win.pane = 1; backend.revealPath(actions.path) }
+        }
+        MenuItem {
+            text: actions.kind === "library" ? qsTr("Open the folder") : qsTr("Show in the file manager")
+            onTriggered: backend.showInFolder(actions.path)
+        }
+        MenuItem {
+            text: qsTr("Copy the path")
+            onTriggered: backend.copyPath(actions.path)
         }
     }
 
@@ -1044,7 +1506,7 @@ ApplicationWindow {
         }
 
         ColumnLayout {
-            spacing: 7
+            spacing: 10
             // A popup is not an Item and doesn't inherit the window's
             // mirroring, so its content opts in.
             LayoutMirroring.enabled: win.rightToLeft
@@ -1052,57 +1514,77 @@ ApplicationWindow {
 
             Label {
                 text: qsTr("Shortcuts")
-                font.pixelSize: 20
+                font.pixelSize: win.px(20)
                 font.bold: true
-                Layout.bottomMargin: 10
             }
 
-            Repeater {
-                model: [
-                    { keys: "Space", action: qsTr("Play or pause") },
-                    { keys: "Enter", action: qsTr("Play the selected track, or the whole library") },
-                    { keys: "N / P", action: qsTr("Next or previous track") },
-                    { keys: "← / →", action: qsTr("Seek 5 seconds, or fold the library tree") },
-                    { keys: "Shift ← / →", action: qsTr("Seek 30 seconds") },
-                    { keys: "↑ / ↓", action: qsTr("Move through the list") },
-                    { keys: "Tab", action: qsTr("Switch between libraries and tracks") },
-                    { keys: "/", action: qsTr("Search this library") },
-                    { keys: "S", action: qsTr("Shuffle") },
-                    { keys: "R", action: qsTr("Repeat off, the library, or this track") },
-                    { keys: "+ / −", action: qsTr("Volume up or down") },
-                    { keys: "M", action: qsTr("Mute") },
-                    { keys: "O", action: qsTr("Choose the library folder") },
-                    { keys: "F5", action: qsTr("Look for new music") },
-                    { keys: "?", action: qsTr("Show or hide the shortcuts") },
-                    { keys: "Q", action: qsTr("Quit") }
-                ]
-                delegate: RowLayout {
-                    required property var modelData
-                    spacing: 20
+            GridLayout {
+                columns: 4
+                columnSpacing: 16
+                rowSpacing: 7
 
-                    // Each key in a small keycap.
-                    Item {
-                        Layout.preferredWidth: 104
-                        Layout.preferredHeight: 24
-                        Rectangle {
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            width: keyLabel.implicitWidth + 14
-                            height: 24
-                            radius: win.small
-                            color: Qt.alpha(theme.foreground, 0.07)
-                            border.color: Qt.alpha(theme.foreground, 0.12)
-                            Label {
-                                id: keyLabel
-                                anchors.centerIn: parent
-                                text: modelData.keys
-                                color: theme.accent
-                                font.pixelSize: 12
-                                font.bold: true
+                Repeater {
+                    model: [
+                        { keys: "Space", action: qsTr("Play or pause") },
+                        { keys: "Enter", action: qsTr("Play the selected track, or the whole library") },
+                        { keys: "N / P", action: qsTr("Next or previous track") },
+                        { keys: "← / →", action: qsTr("Seek 5 seconds, or fold the library tree") },
+                        { keys: "Shift ← / →", action: qsTr("Seek 30 seconds") },
+                        { keys: "↑ / ↓", action: qsTr("Move through the list") },
+                        { keys: "Tab", action: qsTr("Move between the libraries, tracks and Up Next") },
+                        { keys: "/", action: qsTr("Search the whole library") },
+                        { keys: "L", action: qsTr("Show the playing track in the library") },
+                        { keys: "U", action: qsTr("Show or hide Up Next") },
+                        { keys: "A", action: qsTr("Add to the queue") },
+                        { keys: "Shift A", action: qsTr("Play next") },
+                        { keys: "Delete", action: qsTr("Remove from Up Next") },
+                        { keys: "Menu", action: qsTr("More actions for the selected row") },
+                        { keys: "S", action: qsTr("Shuffle") },
+                        { keys: "R", action: qsTr("Repeat off, the library, or this track") },
+                        { keys: "G", action: qsTr("Volume leveling: off, by track, or by album") },
+                        { keys: "T", action: qsTr("Sleep timer") },
+                        { keys: "+ / −", action: qsTr("Volume up or down") },
+                        { keys: "M", action: qsTr("Mute") },
+                        { keys: "Ctrl M", action: qsTr("Mini player") },
+                        { keys: "O", action: qsTr("Choose the library folder") },
+                        { keys: "F5", action: qsTr("Look for new music") },
+                        { keys: "?", action: qsTr("Show or hide the shortcuts") },
+                        { keys: "Q", action: qsTr("Quit") }
+                    ]
+                    delegate: RowLayout {
+                        required property var modelData
+                        Layout.columnSpan: 2
+                        spacing: 14
+
+                        // Each key in a small keycap.
+                        Item {
+                            Layout.preferredWidth: win.px(84)
+                            Layout.preferredHeight: keyLabel.implicitHeight + 8
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: keyLabel.implicitWidth + 14
+                                height: parent.height
+                                radius: win.small
+                                color: Qt.alpha(theme.foreground, 0.07)
+                                border.color: Qt.alpha(theme.foreground, 0.12)
+                                Label {
+                                    id: keyLabel
+                                    anchors.centerIn: parent
+                                    text: modelData.keys
+                                    color: theme.accent
+                                    font.pixelSize: win.px(12)
+                                    font.bold: true
+                                }
                             }
                         }
+                        Label {
+                            Layout.preferredWidth: win.px(250)
+                            horizontalAlignment: Text.AlignLeft
+                            text: modelData.action
+                            wrapMode: Text.Wrap
+                        }
                     }
-                    Label { text: modelData.action }
                 }
             }
         }

@@ -79,6 +79,10 @@ public:
 
     bool expand(int row);
     bool collapse(int row);
+    // Opens every folder above the node so it shows; its row.
+    int reveal(int node);
+    // The library a folder belongs to: the deepest one at or above it.
+    int nodeOfFolder(const QString &folder) const;
 
     // For the keyboard: Left goes up to the parent, Right opens a folder.
     Q_INVOKABLE int parentRow(int row) const;
@@ -96,44 +100,58 @@ private:
     QList<int> m_rows;
 };
 
-class Durations;
+class TrackInfo;
 
-// The tracks of the selected library, narrowed by a filter as the user types.
+// The tracks of a library (or, while searching, of the whole library),
+// narrowed by a filter as the user types.
 class TrackModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { TitleRole = Qt::UserRole + 1, FolderRole, PathRole, NumberRole, DurationRole };
+    enum Role {
+        TitleRole = Qt::UserRole + 1,
+        SubtitleRole,
+        FolderRole,
+        PathRole,
+        NumberRole,
+        DurationRole,
+        ArtistRole,
+        AlbumRole
+    };
 
     explicit TrackModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
-
-    // Where the lengths come from; a row's length shows once it's known.
-    void setDurations(Durations *durations);
-    // The length of every track listed, or -1 until all of them are known.
-    qint64 totalDuration() const;
-    QStringList paths() const { return m_paths; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
+    // Where the tags come from; a row's title and length show once known.
+    void setInfo(TrackInfo *info);
     void setTracks(const QString &base, const QStringList &paths);
     void setFilter(const QString &filter);
     QString pathAt(int row) const;
     Q_INVOKABLE int rowOfPath(const QString &path) const;
     // Every track that is showing, in order: what plays when one of them does.
     QStringList visiblePaths() const;
+    QStringList paths() const { return m_paths; }
+    // The length of every track listed, or -1 until all of them are known.
+    qint64 totalDuration() const;
+    // The file's name without its extension: the title until tags say otherwise.
     static QString titleOf(const QString &path);
+    // Within each folder, the album's own order (disc, then track) once every
+    // track there has a number; the files' natural order otherwise.
+    static QStringList inAlbumOrder(const QStringList &paths, const TrackInfo *info);
 
 signals:
     void countChanged();
 
 private:
     void refilter();
-    void durationKnown(const QString &path);
+    void infoKnown(const QString &path);
+    QString folderOf(const QString &path) const;
 
-    Durations *m_durations = nullptr;
+    TrackInfo *m_info = nullptr;
     QHash<QString, int> m_indexOf;
     QList<int> m_rowOf;
     QString m_base;
