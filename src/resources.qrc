@@ -9,6 +9,8 @@
         <file alias="BlurredArt.qml">BlurredArt.qml</file>
         <file alias="Transport.qml">Transport.qml</file>
         <file alias="LibraryThumb.qml">LibraryThumb.qml</file>
+        <file alias="LibraryCard.qml">LibraryCard.qml</file>
+        <file alias="NavEntry.qml">NavEntry.qml</file>
         <file alias="crate.svg">../share/crate.svg</file>
         <file alias="icons/chevron.svg">icons/chevron.svg</file>
         <file alias="icons/close.svg">icons/close.svg</file>
@@ -29,6 +31,10 @@
         <file alias="icons/gain.svg">icons/gain.svg</file>
         <file alias="icons/mini.svg">icons/mini.svg</file>
         <file alias="icons/expand.svg">icons/expand.svg</file>
+        <file alias="icons/star.svg">icons/star.svg</file>
+        <file alias="icons/star-outline.svg">icons/star-outline.svg</file>
+        <file alias="icons/history.svg">icons/history.svg</file>
+        <file alias="icons/sort.svg">icons/sort.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>

@@ -636,6 +636,94 @@ private slots:
         QTRY_COMPARE(size.size(), 15.0);
     }
 
+    void backendShowsSubLibrariesAsCards() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        QCOMPARE(backend.cards().size(), 2);
+        const QVariantMap album = backend.cards().at(1).toMap();
+        QCOMPARE(album.value("name").toString(), QString("Album B"));
+        QCOMPARE(album.value("count").toInt(), 4);
+        // Opening a card opens the tree to it.
+        backend.collapseLibrary(0);
+        backend.selectFolder(album.value("path").toString());
+        QCOMPARE(backend.selectedName(), QString("Album B"));
+        QCOMPARE(backend.cards().size(), 1);
+        backend.playFolder(root + "/album a", false);
+        QCOMPARE(QFileInfo(backend.currentPath()).fileName(), QString("Song.opus"));
+        // A search shows no cards.
+        backend.setFilter("song");
+        QVERIFY(backend.cards().isEmpty());
+    }
+
+    void backendKeepsFavoritesAndWhatPlayed() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        const QString settings = dir.filePath("crate.conf");
+        {
+            Backend backend({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+            backend.openLibrary(root);
+            QTRY_VERIFY(!backend.scanning());
+            backend.toggleFavorite(root + "/loose.mp3");
+            backend.toggleFavorite(root + "/Album B");
+            backend.toggleFavorite(root + "/album a/Song.opus");
+            backend.toggleFavorite(root + "/album a/Song.opus");
+            QCOMPARE(backend.favorites().size(), 2);
+
+            backend.showFavorites();
+            QCOMPARE(backend.view(), int(Backend::ViewFavorites));
+            QCOMPARE(backend.tracks()->rowCount(), 1);
+            QCOMPARE(backend.cards().size(), 1);
+            QCOMPARE(backend.cards().at(0).toMap().value("name").toString(), QString("Album B"));
+            // Unstarring in the favorites takes it off the page.
+            backend.toggleFavorite(root + "/loose.mp3");
+            QCOMPARE(backend.tracks()->rowCount(), 0);
+            backend.toggleFavorite(root + "/loose.mp3");
+
+            backend.selectLibrary(2);
+            QCOMPARE(backend.view(), int(Backend::ViewLibrary));
+            backend.playTrack(0);
+            backend.next();
+            backend.selectLibrary(1);
+            backend.playTrack(0);
+        }
+        Backend again({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        QTRY_VERIFY(!again.scanning());
+        QCOMPARE(again.favorites().size(), 2);
+        again.showRecent();
+        // Newest first, with the libraries they're in.
+        QCOMPARE(names(again.tracks()->paths()), QStringList({"Song.opus", "2 Two.flac", "1 One.OGG"}));
+        QCOMPARE(again.cards().size(), 2);
+        QCOMPARE(again.cards().at(0).toMap().value("name").toString(), QString("album a"));
+    }
+
+    void backendSortsTheTracks() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        QVERIFY(write(root + "/Album B/1 One.OGG.len", "300"));
+        QVERIFY(write(root + "/Album B/2 Two.flac.len", "100"));
+        QVERIFY(write(root + "/Album B/10 Ten.flac.len", "200"));
+        QVERIFY(write(root + "/Album B/Disc 2/1 Deep.mp3.len", "50"));
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        backend.selectLibrary(2);
+        QCOMPARE(names(backend.tracks()->paths()), QStringList({"1 One.OGG", "2 Two.flac", "10 Ten.flac", "1 Deep.mp3"}));
+        backend.setSortOrder(Backend::SortTitle);
+        QCOMPARE(names(backend.tracks()->paths()), QStringList({"1 Deep.mp3", "1 One.OGG", "2 Two.flac", "10 Ten.flac"}));
+        // By length once the lengths are in.
+        backend.setSortOrder(Backend::SortLength);
+        QTRY_COMPARE(names(backend.tracks()->paths()), QStringList({"1 Deep.mp3", "2 Two.flac", "10 Ten.flac", "1 One.OGG"}));
+        // Playing follows the order shown, and the order is kept.
+        backend.playTrack(0);
+        backend.next();
+        QCOMPARE(QFileInfo(backend.currentPath()).fileName(), QString("2 Two.flac"));
+        Backend again({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        QCOMPARE(again.sortOrder(), int(Backend::SortLength));
+    }
+
     void backendOpensALibraryAndRemembersIt() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
@@ -1186,6 +1274,20 @@ private slots:
         QVERIFY(!item(window->contentItem(), "nowPlayingBar")->isVisible());
         QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
         QVERIFY(!mini->isVisible());
+
+        // F stars the track under the cursor; Shift+F shows the favorites,
+        // and H what played lately.
+        QTest::keyClick(window, Qt::Key_F);
+        QCOMPARE(backend.favorites().size(), 1);
+        QTest::keyClick(window, Qt::Key_F, Qt::ShiftModifier);
+        QCOMPARE(backend.view(), int(Backend::ViewFavorites));
+        QCOMPARE(item(window->contentItem(), "libraryName")->property("text").toString(), QString("Favorites"));
+        QCOMPARE(backend.tracks()->rowCount(), 1);
+        QTest::keyClick(window, Qt::Key_H);
+        QCOMPARE(backend.view(), int(Backend::ViewRecent));
+        QVERIFY(backend.tracks()->rowCount() > 0);
+        QTest::keyClick(window, Qt::Key_L);
+        QCOMPARE(backend.view(), int(Backend::ViewLibrary));
 
         // The Menu key opens the actions for the selected track.
         auto *actions = window->findChild<QObject *>("actions");

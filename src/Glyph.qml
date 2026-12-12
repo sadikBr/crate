@@ -6,7 +6,7 @@ IconImage {
     property string glyph
     property int size: 20
 
-    source: "qrc:/icons/" + glyph + ".svg"
+    source: glyph !== "" ? "qrc:/icons/" + glyph + ".svg" : ""
     sourceSize: Qt.size(size, size)
     color: theme.foreground
 }

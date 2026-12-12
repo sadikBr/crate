@@ -1,6 +1,7 @@
 #include "backend.h"
 
 #include <QAudioOutput>
+#include <QCollator>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -25,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include "folderpicker.h"
 #include "trackinfo.h"
@@ -63,6 +65,9 @@ Backend::Backend(const Options &options, QObject *parent)
     m_shuffle = m_settings.value("shuffle", false).toBool();
     m_repeat = std::clamp(m_settings.value("repeat", int(RepeatOff)).toInt(), int(RepeatOff), int(RepeatOne));
     m_gain = std::clamp(m_settings.value("replayGain", int(GainOff)).toInt(), int(GainOff), int(GainAlbum));
+    m_sort = std::clamp(m_settings.value("sort", int(SortAlbum)).toInt(), int(SortAlbum), int(SortAdded));
+    m_favorites = m_settings.value("favorites").toStringList();
+    m_recent = m_settings.value("recent").toStringList();
 
     const QString cache = !options.cacheDirectory.isEmpty()
                               ? options.cacheDirectory
@@ -141,6 +146,11 @@ QString Backend::libraryName() const {
 QString Backend::selectedName() const {
     const int node = m_libraries.nodeAt(m_selected);
     return node >= 0 ? m_libraries.tree()[node].name : QString();
+}
+
+QString Backend::selectedPath() const {
+    const int node = m_libraries.nodeAt(m_selected);
+    return node >= 0 ? m_libraries.tree()[node].path : QString();
 }
 
 int Backend::selectedTotal() const {
@@ -308,47 +318,199 @@ void Backend::scanFinished() {
 }
 
 void Backend::showSelectedTracks() {
+    const LibraryTree &tree = m_libraries.tree();
     const int node = m_libraries.nodeAt(m_selected);
-    const QString art = Library::libraryArt(m_libraries.tree(), node);
+    const QString art = m_view == ViewLibrary ? Library::libraryArt(tree, node) : QString();
     if (art != m_selectedArt) {
         m_selectedArt = art;
         emit selectedArtChanged();
     }
-    if (node < 0) {
+
+    QVariantList cards;
+    if (tree.isEmpty() || node < 0) {
         m_tracks.setTracks({}, {});
-    } else if (m_filter.isEmpty()) {
-        const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), node), m_info);
-        m_tracks.setFilter({});
-        m_tracks.setTracks(m_libraries.tree()[node].path, paths);
-        m_info->request(paths);
-    } else {
+    } else if (!m_filter.isEmpty()) {
         // A search looks through the whole library.
-        const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), 0), m_info);
-        m_tracks.setTracks(m_libraries.tree()[0].path, paths);
+        const QStringList paths = sorted(Library::tracks(tree, 0));
+        m_tracks.setTracks(tree[0].path, paths);
         m_tracks.setFilter(m_filter);
         m_info->request(paths);
+    } else {
+        QStringList paths;
+        QList<int> cardNodes;
+        QString base = tree[0].path;
+        if (m_view == ViewFavorites) {
+            for (const QString &favorite : std::as_const(m_favorites)) {
+                const int library = nodeOfPath(favorite);
+                if (library >= 0)
+                    cardNodes << library;
+                else if (QFileInfo(favorite).isFile())
+                    paths << favorite;
+            }
+            paths = sorted(paths);
+        } else if (m_view == ViewRecent) {
+            // In the order they played, and the libraries they're in.
+            for (const QString &path : std::as_const(m_recent)) {
+                if (!QFileInfo(path).isFile() || !path.startsWith(base + '/'))
+                    continue;
+                paths << path;
+                const int library = m_libraries.nodeOfFolder(QFileInfo(path).absolutePath());
+                if (library > 0 && !cardNodes.contains(library) && cardNodes.size() < 8)
+                    cardNodes << library;
+            }
+        } else {
+            paths = sorted(Library::tracks(tree, node));
+            cardNodes = tree[node].children;
+            base = tree[node].path;
+        }
+        m_tracks.setFilter({});
+        m_tracks.setTracks(base, paths);
+        m_info->request(paths);
+        for (const int library : std::as_const(cardNodes)) {
+            const QString cover = Library::libraryArt(tree, library);
+            cards << QVariantMap{{"name", tree[library].name},
+                                 {"path", tree[library].path},
+                                 {"art", cover.isEmpty() ? QString() : QUrl::fromLocalFile(cover).toString()},
+                                 {"count", tree[library].total}};
+        }
+    }
+    if (cards != m_cards) {
+        m_cards = cards;
+        emit cardsChanged();
     }
     updateTotal();
+}
+
+QStringList Backend::sorted(const QStringList &paths) const {
+    if (m_sort == SortAlbum)
+        return TrackModel::inAlbumOrder(paths, m_info);
+    QStringList order = paths;
+    if (m_sort == SortTitle) {
+        QCollator collator;
+        collator.setNumericMode(true);
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        QHash<QString, QString> titles;
+        for (const QString &path : paths) {
+            const QString tagged = m_info->tags(path).title;
+            titles.insert(path, tagged.isEmpty() ? TrackModel::titleOf(path) : tagged);
+        }
+        std::stable_sort(order.begin(), order.end(), [&](const QString &a, const QString &b) {
+            return collator.compare(titles[a], titles[b]) < 0;
+        });
+    } else if (m_sort == SortLength) {
+        // Shortest first; those not measured yet go last.
+        const auto length = [this](const QString &path) {
+            const qint64 ms = m_info->duration(path);
+            return ms < 0 ? std::numeric_limits<qint64>::max() : ms;
+        };
+        std::stable_sort(order.begin(), order.end(),
+                         [&](const QString &a, const QString &b) { return length(a) < length(b); });
+    } else {
+        // Newest first.
+        QHash<QString, qint64> added;
+        for (const QString &path : paths) {
+            const QFileInfo info(path);
+            const QDateTime born = info.birthTime();
+            added.insert(path, (born.isValid() ? born : info.lastModified()).toMSecsSinceEpoch());
+        }
+        std::stable_sort(order.begin(), order.end(),
+                         [&](const QString &a, const QString &b) { return added[a] > added[b]; });
+    }
+    return order;
 }
 
 void Backend::updateTotal() {
     const qint64 total = m_filter.isEmpty() ? m_tracks.totalDuration() : -1;
     if (total == m_selectedDuration)
         return;
+    const bool nowKnown = m_selectedDuration < 0 && total >= 0;
     m_selectedDuration = total;
     emit selectedDurationChanged();
+    // Sorting by length waits on the lengths: once they're all in, the list
+    // sorts again by them.
+    if (nowKnown && m_sort == SortLength && m_view != ViewRecent && m_filter.isEmpty())
+        showSelectedTracks();
+}
+
+void Backend::setView(int view) {
+    if (!m_filter.isEmpty()) {
+        m_filter.clear();
+        emit filterChanged();
+    }
+    if (view != m_view) {
+        m_view = view;
+        emit viewChanged();
+        emit selectedLibraryChanged();
+    }
+    showSelectedTracks();
+}
+
+void Backend::showFavorites() {
+    setView(ViewFavorites);
+}
+
+void Backend::showRecent() {
+    setView(ViewRecent);
+}
+
+int Backend::nodeOfPath(const QString &path) const {
+    const int node = m_libraries.nodeOfFolder(path);
+    return node >= 0 && m_libraries.tree()[node].path == path ? node : -1;
+}
+
+void Backend::selectFolder(const QString &path) {
+    const int node = nodeOfPath(path);
+    if (node < 0)
+        return;
+    const int row = m_libraries.reveal(node);
+    if (row == m_selected && m_view == ViewLibrary && m_filter.isEmpty()) {
+        emit selectedLibraryChanged();
+        return;
+    }
+    selectLibrary(row);
+}
+
+void Backend::playFolder(const QString &path, bool shuffled) {
+    playNode(nodeOfPath(path), shuffled);
+}
+
+void Backend::toggleFavorite(const QString &path) {
+    if (path.isEmpty())
+        return;
+    const bool added = m_favorites.removeAll(path) == 0;
+    if (added)
+        m_favorites.prepend(path);
+    m_settings.setValue("favorites", m_favorites);
+    emit favoritesChanged();
+    emit notice(added ? "favorited" : "unfavorited", 0);
+    if (m_view == ViewFavorites && m_filter.isEmpty())
+        showSelectedTracks();
+}
+
+void Backend::setSortOrder(int order) {
+    order = std::clamp(order, int(SortAlbum), int(SortAdded));
+    if (order == m_sort)
+        return;
+    m_sort = order;
+    m_settings.setValue("sort", order);
+    emit sortOrderChanged();
+    showSelectedTracks();
 }
 
 void Backend::selectLibrary(int row) {
     if (m_libraries.rowCount() == 0)
         return;
     row = std::clamp(row, 0, m_libraries.rowCount() - 1);
-    if (row == m_selected && m_filter.isEmpty())
+    if (row == m_selected && m_filter.isEmpty() && m_view == ViewLibrary)
         return;
     m_selected = row;
     if (!m_filter.isEmpty()) {
         m_filter.clear();
         emit filterChanged();
+    }
+    if (m_view != ViewLibrary) {
+        m_view = ViewLibrary;
+        emit viewChanged();
     }
     emit selectedLibraryChanged();
     showSelectedTracks();
@@ -365,7 +527,7 @@ void Backend::reselect(int node) {
     const bool moved = m_libraries.nodeAt(row) != node;
     m_selected = row;
     emit selectedLibraryChanged();
-    if (moved)
+    if (moved && m_view == ViewLibrary)
         showSelectedTracks();
 }
 
@@ -404,6 +566,10 @@ void Backend::revealPath(const QString &path) {
     if (!m_filter.isEmpty()) {
         m_filter.clear();
         emit filterChanged();
+    }
+    if (m_view != ViewLibrary) {
+        m_view = ViewLibrary;
+        emit viewChanged();
     }
     m_selected = row;
     emit selectedLibraryChanged();
@@ -445,8 +611,13 @@ void Backend::shuffleAll() {
 }
 
 void Backend::playLibrary(int row, bool shuffled) {
-    const int node = m_libraries.nodeAt(row);
-    const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), node), m_info);
+    playNode(m_libraries.nodeAt(row), shuffled);
+}
+
+void Backend::playNode(int node, bool shuffled) {
+    if (node < 0)
+        return;
+    const QStringList paths = sorted(Library::tracks(m_libraries.tree(), node));
     if (paths.isEmpty())
         return;
     if (shuffled)
@@ -456,8 +627,17 @@ void Backend::playLibrary(int row, bool shuffled) {
 }
 
 void Backend::queueLibrary(int row, bool next) {
-    const int node = m_libraries.nodeAt(row);
-    const QStringList paths = TrackModel::inAlbumOrder(Library::tracks(m_libraries.tree(), node), m_info);
+    queueNode(m_libraries.nodeAt(row), next);
+}
+
+void Backend::queueFolder(const QString &path, bool next) {
+    queueNode(nodeOfPath(path), next);
+}
+
+void Backend::queueNode(int node, bool next) {
+    if (node < 0)
+        return;
+    const QStringList paths = sorted(Library::tracks(m_libraries.tree(), node));
     if (paths.isEmpty())
         return;
     const bool wasEmpty = m_queue.isEmpty();
@@ -621,6 +801,10 @@ void Backend::startCurrent(qint64 from) {
     }
     cue(from);
     const QString path = m_queue.current();
+    m_recent.removeAll(path);
+    m_recent.prepend(path);
+    while (m_recent.size() > 200)
+        m_recent.removeLast();
     ensurePlayer();
     if (m_player) {
         if (from == 0 && m_nextPlayer && m_nextPath == path) {
@@ -922,6 +1106,7 @@ void Backend::saveSession() {
     session["at"] = m_queue.position();
     session["position"] = double(m_position);
 
+    m_settings.setValue("recent", m_recent);
     QDir().mkpath(QFileInfo(m_sessionFile).absolutePath());
     QSaveFile file(m_sessionFile);
     file.setDirectWriteFallback(false);

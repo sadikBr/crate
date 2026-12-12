@@ -132,7 +132,7 @@ public:
     void setInfo(TrackInfo *info);
     void setTracks(const QString &base, const QStringList &paths);
     void setFilter(const QString &filter);
-    QString pathAt(int row) const;
+    Q_INVOKABLE QString pathAt(int row) const;
     Q_INVOKABLE int rowOfPath(const QString &path) const;
     // Every track that is showing, in order: what plays when one of them does.
     QStringList visiblePaths() const;

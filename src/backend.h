@@ -29,12 +29,22 @@ class Backend : public QObject {
     Q_PROPERTY(QueueModel *upNext READ upNext CONSTANT)
     Q_PROPERTY(int selectedLibrary READ selectedLibrary WRITE selectLibrary NOTIFY selectedLibraryChanged)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectedLibraryChanged)
+    Q_PROPERTY(QString selectedPath READ selectedPath NOTIFY selectedLibraryChanged)
     Q_PROPERTY(int selectedTotal READ selectedTotal NOTIFY selectedLibraryChanged)
     // The libraries above the selected one, outermost first.
     Q_PROPERTY(QStringList selectedTrail READ selectedTrail NOTIFY selectedLibraryChanged)
     Q_PROPERTY(int selectedChildren READ selectedChildren NOTIFY selectedLibraryChanged)
     // How long the selected library plays, or -1 until every track is measured.
     Q_PROPERTY(qint64 selectedDuration READ selectedDuration NOTIFY selectedDurationChanged)
+    // What the page shows: a library, the favorites, or what played lately.
+    Q_PROPERTY(int view READ view NOTIFY viewChanged)
+    // The libraries the page shows as cards above its tracks: a library's
+    // own, the favorite ones, or those played lately. Each is a map of name,
+    // path, art and count.
+    Q_PROPERTY(QVariantList cards READ cards NOTIFY cardsChanged)
+    // Tracks and libraries starred, most recent first.
+    Q_PROPERTY(QStringList favorites READ favorites NOTIFY favoritesChanged)
+    Q_PROPERTY(int sortOrder READ sortOrder WRITE setSortOrder NOTIFY sortOrderChanged)
     // While it isn't empty, the track list searches the whole library.
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
 
@@ -69,6 +79,10 @@ public:
     Q_ENUM(Repeat)
     enum Gain { GainOff = 0, GainTrack = 1, GainAlbum = 2 };
     Q_ENUM(Gain)
+    enum View { ViewLibrary = 0, ViewFavorites = 1, ViewRecent = 2 };
+    Q_ENUM(View)
+    enum Sort { SortAlbum = 0, SortTitle = 1, SortLength = 2, SortAdded = 3 };
+    Q_ENUM(Sort)
 
     struct Options {
         // Where the library folder and the other settings are kept, with the
@@ -99,11 +113,17 @@ public:
     TrackInfo *info() { return m_info; }
     int selectedLibrary() const { return m_selected; }
     QString selectedName() const;
+    QString selectedPath() const;
     int selectedTotal() const;
     QStringList selectedTrail() const;
     int selectedChildren() const;
     qint64 selectedDuration() const { return m_selectedDuration; }
     QString filter() const { return m_filter; }
+    int view() const { return m_view; }
+    QVariantList cards() const { return m_cards; }
+    QStringList favorites() const { return m_favorites; }
+    QStringList recent() const { return m_recent; }
+    int sortOrder() const { return m_sort; }
 
     QString currentPath() const { return m_queue.current(); }
     QString currentTitle() const;
@@ -144,6 +164,15 @@ public:
     Q_INVOKABLE void revealCurrent();
     Q_INVOKABLE void revealPath(const QString &path);
     void setFilter(const QString &filter);
+    Q_INVOKABLE void showFavorites();
+    Q_INVOKABLE void showRecent();
+    // Selects a library by its folder, opening the tree to it.
+    Q_INVOKABLE void selectFolder(const QString &path);
+    Q_INVOKABLE void playFolder(const QString &path, bool shuffled);
+    Q_INVOKABLE void queueFolder(const QString &path, bool next);
+    // Stars a track or a library, or takes its star away.
+    Q_INVOKABLE void toggleFavorite(const QString &path);
+    void setSortOrder(int order);
 
     // Plays the track at this row of the track list, queueing the rest of
     // what the list shows.
@@ -195,6 +224,10 @@ signals:
     void scanningChanged();
     void selectedLibraryChanged();
     void filterChanged();
+    void viewChanged();
+    void cardsChanged();
+    void favoritesChanged();
+    void sortOrderChanged();
     void currentChanged();
     void playingChanged();
     void positionChanged();
@@ -220,6 +253,13 @@ signals:
 private:
     void scanFinished();
     void showSelectedTracks();
+    void setView(int view);
+    // The node of exactly this folder, or -1.
+    int nodeOfPath(const QString &path) const;
+    void playNode(int node, bool shuffled);
+    void queueNode(int node, bool next);
+    // The tracks in the order the list is sorted by.
+    QStringList sorted(const QStringList &paths) const;
     void reselect(int node);
     void cue(qint64 from);
     void startCurrent(qint64 from = 0);
@@ -252,6 +292,12 @@ private:
     TrackModel m_tracks;
     int m_selected = -1;
     QString m_filter;
+    int m_view = ViewLibrary;
+    QVariantList m_cards;
+    QStringList m_favorites;
+    // Tracks played, most recent first.
+    QStringList m_recent;
+    int m_sort = SortAlbum;
     qint64 m_selectedDuration = -1;
     // Totals the library's length once a burst of lengths has come in.
     QTimer m_totalSoon;

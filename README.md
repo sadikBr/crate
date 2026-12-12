@@ -7,6 +7,9 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 - Plays mp3, flac, ogg, opus, m4a, aac, wav, aiff, wma, ape, wv, and more, through Qt Multimedia's FFmpeg backend.
 - Picks up where you left off: the queue, the track and the place in it, and the library you had open come back on launch, paused.
 - Reads each track's tags with `ffprobe` (part of ffmpeg): the list shows "Signal" by Aurora Lane rather than `03-signal.flac`, and albums play in their track order, disc by disc. Tags and lengths are read a few files at a time in the background, cached in `~/.cache/crate/tracks.tsv`, and read again only when a file changes.
+- A library with libraries inside it opens on cards for them, with each one's cover (or its initials, on a color from the theme) above its tracks. Clicking a card opens it; its button plays it.
+- Favorites: star a track or a whole library (F, the star, or its menu), and find them all under Favorites (Shift+F) at the top of the sidebar. Recently played (H) lists what played lately, newest first, with the libraries it came from.
+- Sort the tracks by album order, title, length, or most recently added; the choice is remembered.
 - Up Next (U) shows the queue. Any track or library can be queued to play next (Shift+A) or at the end (A); queued tracks can be removed (Delete) or jumped to (Enter).
 - `/` searches the whole library, by title, artist, album or folder, with results grouped by the folder they're in.
 - L, or clicking the playing track's cover or title, goes to it in the library.
@@ -18,7 +21,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 - Natural order, so `2 Song` comes before `10 Song`. Hidden files are skipped, and folders with no audio anywhere below them (artwork, scans) stay out of the tree.
 - Watches the library, so music copied in appears without a rescan.
 - Shows up as an MPRIS player, so the media keys, `playerctl`, and the Omarchy shell's media widget control it.
-- Remembers the library folder, volume, shuffle, repeat and leveling in `~/.config/crate/crate.conf`, and the session beside it in `session.json`.
+- Remembers the library folder, volume, shuffle, repeat, leveling, sort order, favorites and what played in `~/.config/crate/crate.conf`, and the session beside it in `session.json`.
 - Follows the Omarchy theme, language and text size (`omarchy display text size`) live.
 
 `crate ~/Music` opens a folder as the library from the command line.
@@ -42,6 +45,9 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 | A | Add the selected track or library to the queue |
 | Shift+A | Play the selected track or library next |
 | Delete | Remove the selected track from Up Next |
+| F | Add the selected track or library to the favorites, or remove it |
+| Shift+F | Show the favorites |
+| H | Show what played lately |
 | Menu or Shift+F10 | More actions for the selected row |
 | S | Shuffle |
 | R | Repeat: off, the library, or this track |

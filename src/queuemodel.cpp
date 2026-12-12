@@ -12,6 +12,10 @@ QueueModel::QueueModel(const PlayQueue *queue, TrackInfo *info, QObject *parent)
     connect(info, &TrackInfo::known, this, &QueueModel::infoKnown);
 }
 
+QString QueueModel::pathAt(int row) const {
+    return row >= 0 && row < rowCount() ? m_queue->at(m_queue->position() + row) : QString();
+}
+
 int QueueModel::rowCount(const QModelIndex &parent) const {
     if (parent.isValid() || m_queue->isEmpty())
         return 0;

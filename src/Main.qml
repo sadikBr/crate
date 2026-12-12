@@ -44,6 +44,10 @@ ApplicationWindow {
     readonly property int trackHeight: px(52)
     readonly property int libraryHeight: px(36)
     readonly property int barHeight: px(96)
+    // The page shows a library, rather than a search or the favorites.
+    readonly property bool onLibrary: backend.view === 0 && backend.filter === ""
+    readonly property int cardCount: backend.filter === "" ? backend.cards.length : 0
+    readonly property bool favoriteLibrary: backend.favorites.indexOf(backend.selectedPath) >= 0
 
     // Type and rows follow the desktop's text size.
     function px(n) {
@@ -98,6 +102,8 @@ ApplicationWindow {
         case "queued": return qsTr("Added %Ln tracks to the queue", "", n)
         case "play-next": return qsTr("%Ln tracks will play next", "", n)
         case "copied": return qsTr("Copied the path")
+        case "favorited": return qsTr("Added to favorites")
+        case "unfavorited": return qsTr("Removed from favorites")
         case "sleep": return n === 0 ? qsTr("Sleep timer off")
                            : n < 0 ? qsTr("Stopping after this track")
                            : qsTr("Stopping in %Ln minutes", "", n)
@@ -180,6 +186,25 @@ ApplicationWindow {
             backend.queueLibrary(backend.selectedLibrary, next)
         else if (pane === 1)
             backend.queueTrack(trackRow, next)
+    }
+
+    // Scrolls the track under the cursor into view; at the first track, all
+    // the way up, so the cards above the list show too.
+    function showTrackRow() {
+        if (trackRow === 0)
+            trackList.positionViewAtBeginning()
+        else
+            trackList.positionViewAtIndex(trackRow, ListView.Contain)
+    }
+
+    // F stars the row the keyboard is on, or takes its star away.
+    function toggleFavorite() {
+        if (pane === 0)
+            backend.toggleFavorite(backend.selectedPath)
+        else if (pane === 1)
+            backend.toggleFavorite(backend.tracks.pathAt(trackRow))
+        else if (pane === 2)
+            backend.toggleFavorite(backend.upNext.pathAt(queueRow))
     }
 
     function openSearch() {
@@ -276,6 +301,9 @@ ApplicationWindow {
     }
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: backend.cycleReplayGain() }
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: backend.cycleSleep() }
+    Shortcut { sequence: "F"; enabled: !win.typing && !win.mini; onActivated: win.toggleFavorite() }
+    Shortcut { sequence: "Shift+F"; enabled: !win.typing && !win.mini; onActivated: { win.pane = 1; backend.showFavorites() } }
+    Shortcut { sequence: "H"; enabled: !win.typing && !win.mini; onActivated: { win.pane = 1; backend.showRecent() } }
     Shortcut { sequences: ["Menu", "Shift+F10"]; enabled: !win.typing && !win.mini; onActivated: win.openMenu() }
     Shortcut { sequence: "/"; enabled: !win.typing && !win.mini; onActivated: win.openSearch() }
     Shortcut { sequences: [StandardKey.Find]; enabled: !win.mini; onActivated: win.openSearch() }
@@ -291,7 +319,7 @@ ApplicationWindow {
         function onModelReset() {
             const playing = backend.tracks.rowOfPath(backend.currentPath)
             win.trackRow = playing >= 0 && backend.filter === "" ? playing : 0
-            trackList.positionViewAtIndex(win.trackRow, ListView.Contain)
+            win.showTrackRow()
         }
     }
     Connections {
@@ -308,7 +336,7 @@ ApplicationWindow {
         }
         function onNotice(kind, n) { toast.show(win.noticeText(kind, n)) }
     }
-    onTrackRowChanged: trackList.positionViewAtIndex(trackRow, ListView.Contain)
+    onTrackRowChanged: showTrackRow()
     onQueueRowChanged: queueList.positionViewAtIndex(queueRow, ListView.Contain)
 
     // Right-to-left languages mirror the window; the Translator sets the
@@ -341,6 +369,30 @@ ApplicationWindow {
                         anchors.rightMargin: 10
                         anchors.bottomMargin: 10
                         spacing: 6
+
+                        NavEntry {
+                            objectName: "favoritesEntry"
+                            Layout.fillWidth: true
+                            visible: backend.libraries.count > 0
+                            glyph: "star"
+                            label: qsTr("Favorites")
+                            count: backend.favorites.length > 0 ? win.count(backend.favorites.length) : ""
+                            current: backend.view === 1 && backend.filter === ""
+                            onActivated: { win.pane = 1; backend.showFavorites() }
+                        }
+                        NavEntry {
+                            objectName: "recentEntry"
+                            Layout.fillWidth: true
+                            visible: backend.libraries.count > 0
+                            glyph: "history"
+                            label: qsTr("Recently played")
+                            current: backend.view === 2 && backend.filter === ""
+                            onActivated: { win.pane = 1; backend.showRecent() }
+                        }
+                        Item {
+                            Layout.preferredHeight: 8
+                            visible: backend.libraries.count > 0
+                        }
 
                         RowLayout {
                             Layout.fillWidth: true
@@ -407,7 +459,7 @@ ApplicationWindow {
                                 required property bool hasChildren
                                 required property bool expanded
                                 readonly property bool root: depth === 0
-                                readonly property bool current: index === backend.selectedLibrary
+                                readonly property bool current: index === backend.selectedLibrary && backend.view === 0
                                 readonly property bool focused: current && win.pane === 0
                                 readonly property int indent: root ? 0 : 6 + (depth - 1) * libraryList.step
 
@@ -671,7 +723,9 @@ ApplicationWindow {
                                     Layout.preferredHeight: win.px(172)
                                     Layout.alignment: Qt.AlignBottom
                                     visible: backend.filter === ""
-                                    name: backend.selectedName
+                                    name: backend.view === 1 ? qsTr("Favorites") : backend.view === 2 ? qsTr("Recently played") : backend.selectedName
+                                    glyph: backend.view === 1 ? "star" : backend.view === 2 ? "history" : ""
+                                    fixedTint: backend.view === 0 ? "transparent" : theme.accent
                                     source: backend.selectedArtUrl
                                     radius: theme.radius
                                     pixelSize: win.px(60)
@@ -694,6 +748,7 @@ ApplicationWindow {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignLeft
                                         text: backend.filter !== "" ? qsTr("Searching all of %1").arg(backend.libraryName)
+                                            : backend.view !== 0 ? backend.libraryName
                                             : backend.selectedTrail.length > 0 ? backend.selectedTrail.join(win.rightToLeft ? "  ‹  " : "  ›  ")
                                             : qsTr("Library")
                                         font.pixelSize: win.px(12)
@@ -706,7 +761,10 @@ ApplicationWindow {
                                         objectName: "libraryName"
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignLeft
-                                        text: backend.filter !== "" ? "“" + backend.filter + "”" : backend.selectedName
+                                        text: backend.filter !== "" ? "“" + backend.filter + "”"
+                                            : backend.view === 1 ? qsTr("Favorites")
+                                            : backend.view === 2 ? qsTr("Recently played")
+                                            : backend.selectedName
                                         font.pixelSize: win.px(38)
                                         font.weight: Font.Black
                                         fontSizeMode: Text.HorizontalFit
@@ -722,7 +780,7 @@ ApplicationWindow {
                                             horizontalAlignment: Text.AlignLeft
                                             text: backend.filter !== ""
                                                   ? qsTr("%Ln matches", "", backend.tracks.count)
-                                                  : qsTr("%Ln tracks", "", backend.selectedTotal)
+                                                  : qsTr("%Ln tracks", "", backend.view === 0 ? backend.selectedTotal : backend.tracks.count)
                                             color: win.secondary
                                         }
                                         Label {
@@ -737,21 +795,22 @@ ApplicationWindow {
                                             color: win.secondary
                                         }
                                         Label {
-                                            visible: backend.selectedChildren > 0 && backend.filter === ""
+                                            visible: win.cardCount > 0
                                             text: "·"
                                             color: win.secondary
                                         }
                                         Label {
                                             Layout.fillWidth: true
                                             horizontalAlignment: Text.AlignLeft
-                                            visible: backend.selectedChildren > 0 && backend.filter === ""
-                                            text: qsTr("%Ln sub-libraries", "", backend.selectedChildren)
+                                            visible: win.cardCount > 0
+                                            text: win.onLibrary ? qsTr("%Ln sub-libraries", "", win.cardCount)
+                                                                : qsTr("%Ln libraries", "", win.cardCount)
                                             color: win.secondary
                                             elide: Text.ElideRight
                                         }
                                         Item {
                                             Layout.fillWidth: true
-                                            visible: !(backend.selectedChildren > 0 && backend.filter === "")
+                                            visible: win.cardCount === 0
                                         }
                                     }
 
@@ -803,9 +862,64 @@ ApplicationWindow {
                                                 }
                                             }
                                         }
+                                        IconButton {
+                                            objectName: "favoriteLibrary"
+                                            visible: win.onLibrary
+                                            glyph: win.favoriteLibrary ? "star" : "star-outline"
+                                            active: win.favoriteLibrary
+                                            icon.color: win.favoriteLibrary ? theme.accent : win.secondary
+                                            tip: win.favoriteLibrary ? qsTr("Remove from favorites (F)") : qsTr("Add to favorites (F)")
+                                            onClicked: backend.toggleFavorite(backend.selectedPath)
+                                        }
                                     }
                                 }
 
+                                IconButton {
+                                    id: sortButton
+                                    objectName: "sortButton"
+                                    Layout.alignment: Qt.AlignBottom
+                                    visible: backend.view !== 2
+                                    glyph: "sort"
+                                    icon.color: backend.sortOrder !== 0 ? theme.accent : theme.foreground
+                                    tip: qsTr("Sort the tracks")
+                                    onClicked: sortMenu.opened ? sortMenu.close() : sortMenu.popup(sortButton, 0, sortButton.height)
+
+                                    Menu {
+                                        id: sortMenu
+                                        objectName: "sortMenu"
+                                        Material.roundedScale: theme.radius
+                                        // Exclusive, so picking the checked order again keeps it checked.
+                                        ButtonGroup { id: sortGroup }
+                                        MenuItem {
+                                            text: qsTr("Album order")
+                                            checkable: true
+                                            ButtonGroup.group: sortGroup
+                                            checked: backend.sortOrder === 0
+                                            onTriggered: backend.sortOrder = 0
+                                        }
+                                        MenuItem {
+                                            text: qsTr("Title")
+                                            checkable: true
+                                            ButtonGroup.group: sortGroup
+                                            checked: backend.sortOrder === 1
+                                            onTriggered: backend.sortOrder = 1
+                                        }
+                                        MenuItem {
+                                            text: qsTr("Length")
+                                            checkable: true
+                                            ButtonGroup.group: sortGroup
+                                            checked: backend.sortOrder === 2
+                                            onTriggered: backend.sortOrder = 2
+                                        }
+                                        MenuItem {
+                                            text: qsTr("Recently added")
+                                            checkable: true
+                                            ButtonGroup.group: sortGroup
+                                            checked: backend.sortOrder === 3
+                                            onTriggered: backend.sortOrder = 3
+                                        }
+                                    }
+                                }
                                 IconButton {
                                     Layout.alignment: Qt.AlignBottom
                                     glyph: "search"
@@ -893,6 +1007,88 @@ ApplicationWindow {
                                 boundsBehavior: Flickable.StopAtBounds
                                 ScrollBar.vertical: ScrollBar {}
                                 footer: Item { height: 12 }
+
+                                // The libraries inside, the favorite ones, or
+                                // those played lately, as cards above the tracks.
+                                header: Item {
+                                    width: ListView.view.width
+                                    height: win.cardCount > 0 ? cardsColumn.implicitHeight : 0
+                                    visible: win.cardCount > 0
+                                    // Cards that come in after the list has
+                                    // settled would sit above the top, out of view.
+                                    onHeightChanged: if (win.trackRow === 0) trackList.positionViewAtBeginning()
+
+                                    Column {
+                                        id: cardsColumn
+                                        width: parent.width
+                                        spacing: 12
+                                        topPadding: 12
+                                        bottomPadding: 4
+                                        property bool showAll: false
+                                        Connections {
+                                            target: backend
+                                            function onCardsChanged() { cardsColumn.showAll = false }
+                                        }
+
+                                        RowLayout {
+                                            width: parent.width
+                                            Label {
+                                                Layout.fillWidth: true
+                                                leftPadding: 8
+                                                horizontalAlignment: Text.AlignLeft
+                                                text: win.onLibrary ? qsTr("Libraries")
+                                                    : backend.view === 1 ? qsTr("Favorite libraries")
+                                                    : qsTr("Played lately")
+                                                font.pixelSize: win.px(15)
+                                                font.weight: Font.Bold
+                                                color: theme.colors.bright_foreground || theme.foreground
+                                            }
+                                            Button {
+                                                visible: win.cardCount > cardFlow.columns * 2
+                                                flat: true
+                                                focusPolicy: Qt.NoFocus
+                                                Material.roundedScale: theme.radius
+                                                text: cardsColumn.showAll ? qsTr("Show fewer") : qsTr("Show all %L1").arg(win.cardCount)
+                                                onClicked: cardsColumn.showAll = !cardsColumn.showAll
+                                            }
+                                        }
+                                        Flow {
+                                            id: cardFlow
+                                            objectName: "cards"
+                                            width: parent.width
+                                            spacing: 16
+                                            readonly property int columns: Math.max(2, Math.floor((width + spacing) / (win.px(150) + spacing)))
+                                            readonly property real cardWidth: Math.floor((width - spacing * (columns - 1)) / columns)
+
+                                            Repeater {
+                                                model: cardsColumn.showAll ? backend.cards : backend.cards.slice(0, cardFlow.columns * 2)
+                                                delegate: LibraryCard {
+                                                    required property var modelData
+                                                    width: cardFlow.cardWidth
+                                                    name: modelData.name
+                                                    path: modelData.path
+                                                    art: modelData.art
+                                                    count: modelData.count
+                                                    favorite: backend.favorites.indexOf(modelData.path) >= 0
+                                                    onOpened: { win.pane = 1; backend.selectFolder(path) }
+                                                    onPlayed: backend.playFolder(path, false)
+                                                    onMenuRequested: actions.show("folder", -1, path, this)
+                                                }
+                                            }
+                                        }
+                                        Label {
+                                            width: parent.width
+                                            topPadding: 14
+                                            leftPadding: 8
+                                            visible: backend.tracks.count > 0
+                                            horizontalAlignment: Text.AlignLeft
+                                            text: qsTr("Tracks")
+                                            font.pixelSize: win.px(15)
+                                            font.weight: Font.Bold
+                                            color: theme.colors.bright_foreground || theme.foreground
+                                        }
+                                    }
+                                }
 
                                 // Search results come in groups, by the folder they're in.
                                 section.property: backend.filter !== "" ? "folder" : ""
@@ -1009,6 +1205,16 @@ ApplicationWindow {
                                                 font.pixelSize: win.px(12)
                                             }
                                         }
+                                        IconButton {
+                                            readonly property bool starred: backend.favorites.indexOf(trackItem.path) >= 0
+                                            Layout.preferredWidth: 34
+                                            opacity: starred || trackHover.containsMouse || hovered ? 1 : 0
+                                            glyph: starred ? "star" : "star-outline"
+                                            size: 16
+                                            icon.color: starred ? theme.accent : win.secondary
+                                            tip: starred ? qsTr("Remove from favorites (F)") : qsTr("Add to favorites (F)")
+                                            onClicked: backend.toggleFavorite(trackItem.path)
+                                        }
                                         Label {
                                             objectName: "duration:" + trackItem.title
                                             Layout.minimumWidth: win.px(44)
@@ -1026,7 +1232,7 @@ ApplicationWindow {
                                 objectName: "empty"
                                 anchors.centerIn: parent
                                 width: Math.min(parent.width - 48, 440)
-                                visible: trackList.count === 0
+                                visible: trackList.count === 0 && win.cardCount === 0
                                 spacing: 14
 
                                 Rectangle {
@@ -1052,7 +1258,17 @@ ApplicationWindow {
                                     text: backend.libraryPath === "" ? qsTr("Pick a folder of music")
                                         : backend.scanning && backend.libraries.count === 0 ? qsTr("Looking for music…")
                                         : backend.filter !== "" ? qsTr("Nothing matches “%1”").arg(backend.filter)
+                                        : backend.view === 1 ? qsTr("No favorites yet")
+                                        : backend.view === 2 ? qsTr("Nothing played yet")
                                         : qsTr("No audio files here")
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: backend.view === 1 && backend.filter === "" && backend.libraryPath !== ""
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    color: win.secondary
+                                    text: qsTr("Star a track or a library with F, or from its menu, and it shows up here.")
                                 }
                                 Label {
                                     Layout.fillWidth: true
@@ -1550,27 +1766,27 @@ ApplicationWindow {
 
         MenuItem {
             text: qsTr("Play")
-            onTriggered: actions.kind === "library" ? backend.playLibrary(actions.row, false)
+            onTriggered: actions.kind === "library" || actions.kind === "folder" ? backend.playFolder(actions.path, false)
                        : actions.kind === "track" ? backend.playTrack(actions.row)
                        : backend.playFromQueue(actions.row)
         }
         MenuItem {
             text: qsTr("Shuffle")
-            visible: actions.kind === "library"
+            visible: actions.kind === "library" || actions.kind === "folder"
             height: visible ? implicitHeight : 0
-            onTriggered: backend.playLibrary(actions.row, true)
+            onTriggered: backend.playFolder(actions.path, true)
         }
         MenuItem {
             text: qsTr("Play next")
             visible: actions.kind !== "queue"
             height: visible ? implicitHeight : 0
-            onTriggered: actions.kind === "library" ? backend.queueLibrary(actions.row, true) : backend.queueTrack(actions.row, true)
+            onTriggered: actions.kind === "library" || actions.kind === "folder" ? backend.queueFolder(actions.path, true) : backend.queueTrack(actions.row, true)
         }
         MenuItem {
             text: qsTr("Add to queue")
             visible: actions.kind !== "queue"
             height: visible ? implicitHeight : 0
-            onTriggered: actions.kind === "library" ? backend.queueLibrary(actions.row, false) : backend.queueTrack(actions.row, false)
+            onTriggered: actions.kind === "library" || actions.kind === "folder" ? backend.queueFolder(actions.path, false) : backend.queueTrack(actions.row, false)
         }
         MenuItem {
             text: qsTr("Remove from the queue")
@@ -1578,15 +1794,26 @@ ApplicationWindow {
             height: visible ? implicitHeight : 0
             onTriggered: backend.removeFromQueue(actions.row)
         }
+        MenuItem {
+            readonly property bool starred: backend.favorites.indexOf(actions.path) >= 0
+            text: starred ? qsTr("Remove from favorites") : qsTr("Add to favorites")
+            onTriggered: backend.toggleFavorite(actions.path)
+        }
         MenuSeparator {}
         MenuItem {
             text: qsTr("Show in the library")
             visible: actions.kind !== "library"
             height: visible ? implicitHeight : 0
-            onTriggered: { win.pane = 1; backend.revealPath(actions.path) }
+            onTriggered: {
+                win.pane = 1
+                if (actions.kind === "folder")
+                    backend.selectFolder(actions.path)
+                else
+                    backend.revealPath(actions.path)
+            }
         }
         MenuItem {
-            text: actions.kind === "library" ? qsTr("Open the folder") : qsTr("Show in the file manager")
+            text: actions.kind === "library" || actions.kind === "folder" ? qsTr("Open the folder") : qsTr("Show in the file manager")
             onTriggered: backend.showInFolder(actions.path)
         }
         MenuItem {
@@ -1641,6 +1868,9 @@ ApplicationWindow {
                         { keys: "A", action: qsTr("Add to the queue") },
                         { keys: "Shift A", action: qsTr("Play next") },
                         { keys: "Delete", action: qsTr("Remove from Up Next") },
+                        { keys: "F", action: qsTr("Add to favorites, or remove") },
+                        { keys: "Shift F", action: qsTr("Show the favorites") },
+                        { keys: "H", action: qsTr("Show what played lately") },
                         { keys: "Menu", action: qsTr("More actions for the selected row") },
                         { keys: "S", action: qsTr("Shuffle") },
                         { keys: "R", action: qsTr("Repeat off, the library, or this track") },

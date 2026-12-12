@@ -10,11 +10,17 @@ Item {
     property string source
     property real radius: 0
     property int pixelSize: 12
+    // An icon in place of the initials, for the page's own lists.
+    property string glyph
 
     readonly property var tints: [theme.colors.blue, theme.colors.green, theme.colors.magenta,
                                     theme.colors.orange, theme.colors.cyan, theme.colors.yellow,
                                     theme.colors.red].filter(c => c !== undefined && c !== "")
+    // A color of its own, in place of the one from the name.
+    property color fixedTint: "transparent"
     readonly property color tint: {
+        if (fixedTint.a > 0)
+            return fixedTint
         if (tints.length === 0)
             return theme.accent
         let hash = 0
@@ -39,8 +45,16 @@ Item {
         color: Qt.alpha(thumb.tint, 0.18)
         border.color: Qt.alpha(thumb.tint, 0.28)
 
+        Glyph {
+            anchors.centerIn: parent
+            visible: thumb.glyph !== ""
+            glyph: thumb.glyph
+            size: Math.round(thumb.width * 0.42)
+            color: thumb.tint
+        }
         Label {
             anchors.centerIn: parent
+            visible: thumb.glyph === ""
             text: thumb.initials(thumb.name)
             color: thumb.tint
             font.pixelSize: thumb.pixelSize
