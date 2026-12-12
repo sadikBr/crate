@@ -1,0 +1,23 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="IconButton.qml">IconButton.qml</file>
+        <file alias="crate.svg">../share/crate.svg</file>
+        <file alias="icons/chevron.svg">icons/chevron.svg</file>
+        <file alias="icons/close.svg">icons/close.svg</file>
+        <file alias="icons/folder.svg">icons/folder.svg</file>
+        <file alias="icons/music.svg">icons/music.svg</file>
+        <file alias="icons/mute.svg">icons/mute.svg</file>
+        <file alias="icons/next.svg">icons/next.svg</file>
+        <file alias="icons/pause.svg">icons/pause.svg</file>
+        <file alias="icons/play.svg">icons/play.svg</file>
+        <file alias="icons/previous.svg">icons/previous.svg</file>
+        <file alias="icons/repeat-one.svg">icons/repeat-one.svg</file>
+        <file alias="icons/repeat.svg">icons/repeat.svg</file>
+        <file alias="icons/search.svg">icons/search.svg</file>
+        <file alias="icons/shuffle.svg">icons/shuffle.svg</file>
+        <file alias="icons/volume.svg">icons/volume.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+    </qresource>
+</RCC>

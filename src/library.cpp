@@ -1,0 +1,307 @@
+#include "library.h"
+
+#include <QCollator>
+#include <QDir>
+#include <QFileInfo>
+
+#include <algorithm>
+
+namespace {
+
+struct Folder {
+    QString name;
+    QString path;
+    QStringList files;
+    std::vector<Folder> subfolders;
+    int total = 0;
+};
+
+// Natural order, so "2 Song" comes before "10 Song", and case doesn't split
+// the list in two.
+QCollator naturalOrder() {
+    QCollator collator;
+    collator.setNumericMode(true);
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    return collator;
+}
+
+Folder walk(const QFileInfo &info, QSet<QString> &visited, const QCollator &order, QStringList *folders) {
+    Folder folder{info.fileName(), info.absoluteFilePath(), {}, {}, 0};
+    // A symlink back up the tree would otherwise be walked forever.
+    const QString canonical = info.canonicalFilePath();
+    if (canonical.isEmpty() || visited.contains(canonical))
+        return folder;
+    visited.insert(canonical);
+    if (folders)
+        *folders << folder.path;
+
+    const QFileInfoList entries = QDir(folder.path).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        if (entry.isDir()) {
+            Folder sub = walk(entry, visited, order, folders);
+            if (sub.total > 0) {
+                folder.total += sub.total;
+                folder.subfolders.push_back(std::move(sub));
+            }
+        } else if (Library::isAudio(entry.fileName())) {
+            folder.files << entry.absoluteFilePath();
+        }
+    }
+    folder.total += folder.files.size();
+
+    std::sort(folder.files.begin(), folder.files.end(), [&](const QString &a, const QString &b) {
+        return order.compare(QFileInfo(a).fileName(), QFileInfo(b).fileName()) < 0;
+    });
+    std::sort(folder.subfolders.begin(), folder.subfolders.end(),
+              [&](const Folder &a, const Folder &b) { return order.compare(a.name, b.name) < 0; });
+    return folder;
+}
+
+void flatten(Folder &folder, int parent, int depth, LibraryTree &tree) {
+    const int index = tree.size();
+    tree.append({folder.name, folder.path, folder.files, {}, parent, depth, folder.total});
+    if (parent >= 0)
+        tree[parent].children << index;
+    for (Folder &sub : folder.subfolders)
+        flatten(sub, index, depth + 1, tree);
+}
+
+} // namespace
+
+bool Library::isAudio(const QString &fileName) {
+    static const QSet<QString> extensions{"mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "aif",
+                                          "aiff", "wma", "ape", "wv", "mka", "alac", "mpc", "spx"};
+    if (fileName.startsWith('.'))
+        return false;
+    return extensions.contains(QFileInfo(fileName).suffix().toLower());
+}
+
+LibraryTree Library::scan(const QString &root, QStringList *folders) {
+    const QFileInfo info(root);
+    if (!info.isDir() || !info.isReadable())
+        return {};
+    QSet<QString> visited;
+    Folder folder = walk(info, visited, naturalOrder(), folders);
+    // The root keeps the name the user knows it by, even when it is "/".
+    if (folder.name.isEmpty())
+        folder.name = info.absoluteFilePath();
+    LibraryTree tree;
+    flatten(folder, -1, 0, tree);
+    return tree;
+}
+
+QStringList Library::tracks(const LibraryTree &tree, int node) {
+    if (node < 0 || node >= tree.size())
+        return {};
+    QStringList found = tree[node].files;
+    for (const int child : tree[node].children)
+        found << tracks(tree, child);
+    return found;
+}
+
+// LibraryModel
+
+int LibraryModel::rowCount(const QModelIndex &parent) const {
+    return parent.isValid() ? 0 : int(m_rows.size());
+}
+
+QVariant LibraryModel::data(const QModelIndex &index, int role) const {
+    const int node = nodeAt(index.row());
+    if (node < 0)
+        return {};
+    const LibraryNode &n = m_tree[node];
+    switch (role) {
+    case NameRole:
+        return n.name;
+    case DepthRole:
+        return n.depth;
+    case CountRole:
+        return n.total;
+    case HasChildrenRole:
+        return !n.children.isEmpty();
+    case ExpandedRole:
+        return bool(m_expanded[node]);
+    case PathRole:
+        return n.path;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> LibraryModel::roleNames() const {
+    return {{NameRole, "name"},           {DepthRole, "depth"},       {CountRole, "trackCount"},
+            {HasChildrenRole, "hasChildren"}, {ExpandedRole, "expanded"}, {PathRole, "path"}};
+}
+
+void LibraryModel::setTree(const LibraryTree &tree, const QSet<QString> &expanded) {
+    beginResetModel();
+    m_tree = tree;
+    m_expanded = QList<bool>(tree.size(), false);
+    for (int i = 0; i < tree.size(); ++i)
+        m_expanded[i] = i == 0 || expanded.contains(tree[i].path);
+    m_rows.clear();
+    if (!tree.isEmpty())
+        m_rows = QList<int>{0} + visibleBelow(0);
+    endResetModel();
+    emit countChanged();
+}
+
+QSet<QString> LibraryModel::expandedPaths() const {
+    QSet<QString> paths;
+    for (int i = 0; i < m_tree.size(); ++i)
+        if (m_expanded[i])
+            paths << m_tree[i].path;
+    return paths;
+}
+
+QList<int> LibraryModel::visibleBelow(int node) const {
+    QList<int> rows;
+    if (!m_expanded[node])
+        return rows;
+    for (const int child : m_tree[node].children)
+        rows << child << visibleBelow(child);
+    return rows;
+}
+
+int LibraryModel::visibleRowOf(int node) const {
+    while (node >= 0) {
+        if (const int row = rowOf(node); row >= 0)
+            return row;
+        node = m_tree[node].parent;
+    }
+    return m_rows.isEmpty() ? -1 : 0;
+}
+
+int LibraryModel::rowOfPath(const QString &path) const {
+    for (int i = 0; i < m_tree.size(); ++i)
+        if (m_tree[i].path == path)
+            return visibleRowOf(i);
+    return -1;
+}
+
+int LibraryModel::parentRow(int row) const {
+    const int node = nodeAt(row);
+    return node >= 0 ? rowOf(m_tree[node].parent) : -1;
+}
+
+bool LibraryModel::isExpanded(int row) const {
+    const int node = nodeAt(row);
+    return node >= 0 && m_expanded[node];
+}
+
+bool LibraryModel::hasChildrenAt(int row) const {
+    const int node = nodeAt(row);
+    return node >= 0 && !m_tree[node].children.isEmpty();
+}
+
+bool LibraryModel::expand(int row) {
+    const int node = nodeAt(row);
+    if (node < 0 || m_expanded[node] || m_tree[node].children.isEmpty())
+        return false;
+    m_expanded[node] = true;
+    const QList<int> added = visibleBelow(node);
+    beginInsertRows({}, row + 1, row + int(added.size()));
+    for (int i = 0; i < added.size(); ++i)
+        m_rows.insert(row + 1 + i, added[i]);
+    endInsertRows();
+    emit dataChanged(index(row), index(row), {ExpandedRole});
+    emit countChanged();
+    return true;
+}
+
+bool LibraryModel::collapse(int row) {
+    const int node = nodeAt(row);
+    if (node < 0 || !m_expanded[node] || m_tree[node].children.isEmpty())
+        return false;
+    const int removed = int(visibleBelow(node).size());
+    beginRemoveRows({}, row + 1, row + removed);
+    m_rows.remove(row + 1, removed);
+    m_expanded[node] = false;
+    endRemoveRows();
+    emit dataChanged(index(row), index(row), {ExpandedRole});
+    emit countChanged();
+    return true;
+}
+
+// TrackModel
+
+int TrackModel::rowCount(const QModelIndex &parent) const {
+    return parent.isValid() ? 0 : int(m_visible.size());
+}
+
+QString TrackModel::titleOf(const QString &path) {
+    return QFileInfo(path).completeBaseName();
+}
+
+QVariant TrackModel::data(const QModelIndex &index, int role) const {
+    if (index.row() < 0 || index.row() >= m_visible.size())
+        return {};
+    const QString &path = m_paths[m_visible[index.row()]];
+    switch (role) {
+    case TitleRole:
+        return titleOf(path);
+    case FolderRole: {
+        // Where in the library the track lives, empty when it's directly in it.
+        const QString folder = QDir(m_base).relativeFilePath(QFileInfo(path).absolutePath());
+        return folder == "." ? QString() : folder;
+    }
+    case PathRole:
+        return path;
+    case NumberRole:
+        return index.row() + 1;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> TrackModel::roleNames() const {
+    return {{TitleRole, "title"}, {FolderRole, "folder"}, {PathRole, "path"}, {NumberRole, "number"}};
+}
+
+void TrackModel::setTracks(const QString &base, const QStringList &paths) {
+    beginResetModel();
+    m_base = base;
+    m_paths = paths;
+    refilter();
+    endResetModel();
+    emit countChanged();
+}
+
+void TrackModel::setFilter(const QString &filter) {
+    if (filter == m_filter)
+        return;
+    beginResetModel();
+    m_filter = filter;
+    refilter();
+    endResetModel();
+    emit countChanged();
+}
+
+void TrackModel::refilter() {
+    m_visible.clear();
+    const QStringList words = m_filter.split(' ', Qt::SkipEmptyParts);
+    for (int i = 0; i < m_paths.size(); ++i) {
+        // Every word matches somewhere in the path below the library, so
+        // "beatles help" finds Help! in the Beatles folder.
+        const QString where = QDir(m_base).relativeFilePath(m_paths[i]);
+        if (std::all_of(words.begin(), words.end(),
+                        [&](const QString &w) { return where.contains(w, Qt::CaseInsensitive); }))
+            m_visible << i;
+    }
+}
+
+QString TrackModel::pathAt(int row) const {
+    return row >= 0 && row < m_visible.size() ? m_paths[m_visible[row]] : QString();
+}
+
+int TrackModel::rowOfPath(const QString &path) const {
+    for (int i = 0; i < m_visible.size(); ++i)
+        if (m_paths[m_visible[i]] == path)
+            return i;
+    return -1;
+}
+
+QStringList TrackModel::visiblePaths() const {
+    QStringList paths;
+    for (const int i : m_visible)
+        paths << m_paths[i];
+    return paths;
+}

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Crate
+Comment=Play a folder of music, with every folder inside it as a sub-library
+Comment[da]=Afspil en mappe med musik, med hver mappe i den som et underbibliotek
+GenericName=Music Player
+GenericName[da]=Musikafspiller
+Exec=crate %f
+Icon=crate
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;audio;player;library;mp3;flac;
+StartupWMClass=crate
