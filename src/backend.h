@@ -10,6 +10,7 @@
 #include "library.h"
 #include "playqueue.h"
 
+class Durations;
 class FolderPicker;
 class QAudioOutput;
 class QMediaPlayer;
@@ -27,6 +28,8 @@ class Backend : public QObject {
     // The libraries above the selected one, outermost first.
     Q_PROPERTY(QStringList selectedTrail READ selectedTrail NOTIFY selectedLibraryChanged)
     Q_PROPERTY(int selectedChildren READ selectedChildren NOTIFY selectedLibraryChanged)
+    // How long the selected library plays, or -1 until every track is measured.
+    Q_PROPERTY(qint64 selectedDuration READ selectedDuration NOTIFY selectedDurationChanged)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
 
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
@@ -65,6 +68,10 @@ public:
         // Where art embedded in a track is written so it has a URL;
         // $XDG_RUNTIME_DIR/crate when empty.
         QString artDirectory;
+        // The ffprobe that measures tracks, and where their lengths are
+        // cached; ffprobe from PATH and ~/.cache/crate when empty.
+        QString ffprobe;
+        QString cacheDirectory;
     };
 
     explicit Backend(QObject *parent = nullptr) : Backend(Options{}, parent) {}
@@ -80,6 +87,8 @@ public:
     int selectedTotal() const;
     QStringList selectedTrail() const;
     int selectedChildren() const;
+    qint64 selectedDuration() const { return m_selectedDuration; }
+    Durations *durations() { return m_durations; }
     QString filter() const { return m_filter; }
 
     QString currentPath() const { return m_queue.current(); }
@@ -158,6 +167,7 @@ signals:
     void raiseRequested();
     void artChanged();
     void selectedArtChanged();
+    void selectedDurationChanged();
 
 private:
     void scanFinished();
@@ -207,4 +217,10 @@ private:
     QString m_embeddedArt;
     int m_embeddedCount = 0;
     QString m_selectedArt;
+
+    Durations *m_durations = nullptr;
+    qint64 m_selectedDuration = -1;
+    // Totals the library's length once a burst of lengths has come in.
+    QTimer m_totalSoon;
+    void updateTotal();
 };

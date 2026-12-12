@@ -15,6 +15,7 @@
 
 #include <algorithm>
 
+#include "durations.h"
 #include "folderpicker.h"
 
 namespace {
@@ -39,6 +40,20 @@ Backend::Backend(const Options &options, QObject *parent)
     m_repeat = std::clamp(m_settings.value("repeat", int(RepeatOff)).toInt(), int(RepeatOff), int(RepeatOne));
 
     connect(&m_scan, &QFutureWatcher<ScanResult>::finished, this, &Backend::scanFinished);
+
+    const QString cache = !options.cacheDirectory.isEmpty()
+                              ? options.cacheDirectory
+                              : QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/crate";
+    m_durations = new Durations(options.ffprobe, cache + "/durations.tsv", this);
+    m_tracks.setDurations(m_durations);
+    m_totalSoon.setSingleShot(true);
+    m_totalSoon.setInterval(150);
+    connect(&m_totalSoon, &QTimer::timeout, this, &Backend::updateTotal);
+    connect(m_durations, &Durations::known, this, [this] {
+        if (m_selectedDuration < 0 && !m_totalSoon.isActive())
+            m_totalSoon.start();
+    });
+    connect(m_durations, &Durations::missingTool, this, [this] { setProblem("ffprobe-missing"); });
 
     // A burst of changes (a whole album copied in) rescans once it settles.
     m_rescanSoon.setSingleShot(true);
@@ -221,9 +236,20 @@ void Backend::showSelectedTracks() {
     }
     if (node < 0) {
         m_tracks.setTracks({}, {});
-        return;
+    } else {
+        const QStringList paths = Library::tracks(m_libraries.tree(), node);
+        m_tracks.setTracks(m_libraries.tree()[node].path, paths);
+        m_durations->request(paths);
     }
-    m_tracks.setTracks(m_libraries.tree()[node].path, Library::tracks(m_libraries.tree(), node));
+    updateTotal();
+}
+
+void Backend::updateTotal() {
+    const qint64 total = m_tracks.totalDuration();
+    if (total == m_selectedDuration)
+        return;
+    m_selectedDuration = total;
+    emit selectedDurationChanged();
 }
 
 void Backend::selectLibrary(int row) {
@@ -321,6 +347,7 @@ void Backend::ensurePlayer() {
     });
     connect(m_player, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
         m_duration = duration;
+        m_durations->learn(m_queue.current(), duration);
         emit durationChanged();
     });
     connect(m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {

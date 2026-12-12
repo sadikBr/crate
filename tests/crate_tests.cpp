@@ -15,10 +15,12 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QSignalSpy>
 #include <QtTest>
 
 #include "backend.h"
 #include "folderpicker.h"
+#include "durations.h"
 #include "library.h"
 #include "mpris.h"
 #include "playqueue.h"
@@ -191,6 +193,18 @@ QString makeLibrary(const QString &root) {
     return dir.filePath("Music");
 }
 
+// An ffprobe that answers with the length in "<track>.len" beside a track,
+// fails for any other, and counts its calls.
+QString fakeProbe(const QString &directory) {
+    const QString command = directory + "/ffprobe";
+    if (!QFile::exists(command)) {
+        write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/probes'\nfor f; do :; done\n"
+                       "cat \"$f.len\" 2>/dev/null || exit 1\n");
+        QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    return command;
+}
+
 class FakePicker : public FolderPicker {
 public:
     using FolderPicker::FolderPicker;
@@ -300,7 +314,7 @@ private slots:
     void backendShowsTheArt() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
         QCOMPARE(backend.selectedArtUrl(), QUrl::fromLocalFile(root + "/cover.jpg").toString());
@@ -410,7 +424,7 @@ private slots:
         const QString root = makeLibrary(dir.path());
         const QString settings = dir.filePath("crate.conf");
         {
-            Backend backend({settings, nullptr, false, dir.filePath("art")});
+            Backend backend({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
             QVERIFY(backend.libraryPath().isEmpty());
             backend.openLibrary(root);
             QTRY_VERIFY(!backend.scanning());
@@ -427,7 +441,7 @@ private slots:
             backend.setShuffle(true);
             backend.cycleRepeat();
         }
-        Backend again({settings, nullptr, false, dir.filePath("art")});
+        Backend again({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         QCOMPARE(again.libraryPath(), root);
         QCOMPARE(again.volume(), 0.4);
         QVERIFY(again.shuffle());
@@ -438,7 +452,7 @@ private slots:
 
     void backendKeepsTheSelectionWhileFolding() {
         QTemporaryDir dir;
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
         backend.expandLibrary(2);
@@ -453,7 +467,7 @@ private slots:
     void backendPlaysThroughTheLibrary() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
         backend.selectLibrary(2);
@@ -491,7 +505,7 @@ private slots:
 
     void backendPlaysOnlyWhatTheSearchShows() {
         QTemporaryDir dir;
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
         backend.setFilter("flac");
@@ -506,7 +520,7 @@ private slots:
     void backendSeesNewMusicArrive() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
         backend.selectLibrary(2);
@@ -523,7 +537,7 @@ private slots:
     void mprisControlsThePlayer() {
         // The media keys and the shell reach the player through MPRIS.
         QTemporaryDir dir;
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
         Mpris mpris(&backend);
@@ -549,10 +563,79 @@ private slots:
         QVERIFY(backend.shuffle());
     }
 
+    void durationsAreMeasuredAndKept() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        QVERIFY(write(root + "/Album B/1 One.OGG.len", "61.5\n"));
+        QVERIFY(write(root + "/Album B/2 Two.flac.len", "120\n"));
+        QVERIFY(write(root + "/Album B/10 Ten.flac.len", "3599.4\n"));
+        QVERIFY(write(root + "/Album B/Disc 2/1 Deep.mp3.len", "N/A\n"));
+        const QString probe = fakeProbe(dir.path());
+        const QString cache = dir.filePath("cache/durations.tsv");
+        {
+            Durations durations(probe, cache);
+            QSignalSpy known(&durations, &Durations::known);
+            durations.request({root + "/Album B/1 One.OGG", root + "/Album B/2 Two.flac",
+                               root + "/Album B/10 Ten.flac", root + "/Album B/Disc 2/1 Deep.mp3"});
+            QTRY_VERIFY(!durations.busy());
+            QCOMPARE(known.size(), 3);
+            QCOMPARE(durations.duration(root + "/Album B/1 One.OGG"), 61500);
+            QCOMPARE(durations.duration(root + "/Album B/10 Ten.flac"), 3599400);
+            // No answer is no length, and isn't asked again.
+            QCOMPARE(durations.duration(root + "/Album B/Disc 2/1 Deep.mp3"), -1);
+            durations.request({root + "/Album B/Disc 2/1 Deep.mp3"});
+            QVERIFY(!durations.busy());
+            // What the player learns counts too.
+            durations.learn(root + "/loose.mp3", 5000);
+            QCOMPARE(durations.duration(root + "/loose.mp3"), 5000);
+        }
+        QCOMPARE(lines(dir.filePath("probes")), 4);
+
+        // The next launch reads the cache and measures nothing again...
+        Durations again(probe, cache);
+        QCOMPARE(again.duration(root + "/Album B/2 Two.flac"), 120000);
+        again.request({root + "/Album B/1 One.OGG", root + "/Album B/2 Two.flac", root + "/loose.mp3"});
+        QVERIFY(!again.busy());
+        QCOMPARE(lines(dir.filePath("probes")), 4);
+        // ...but a track that changed is measured afresh.
+        QVERIFY(write(root + "/Album B/2 Two.flac", "longer now"));
+        QVERIFY(write(root + "/Album B/2 Two.flac.len", "200\n"));
+        Durations third(probe, cache);
+        third.request({root + "/Album B/2 Two.flac"});
+        QTRY_COMPARE(third.duration(root + "/Album B/2 Two.flac"), 200000);
+    }
+
+    void backendTotalsTheLibrary() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        QVERIFY(write(root + "/Album B/1 One.OGG.len", "60\n"));
+        QVERIFY(write(root + "/Album B/2 Two.flac.len", "60\n"));
+        QVERIFY(write(root + "/Album B/10 Ten.flac.len", "60\n"));
+        QVERIFY(write(root + "/Album B/Disc 2/1 Deep.mp3.len", "90\n"));
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()),
+                         dir.filePath("cache")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        // The root has tracks with no length, so no total.
+        QTRY_VERIFY(!backend.durations()->busy());
+        QCOMPARE(backend.selectedDuration(), -1);
+        backend.selectLibrary(2);
+        QTRY_COMPARE(backend.selectedDuration(), 270000);
+        QCOMPARE(backend.tracks()->data(backend.tracks()->index(3), TrackModel::DurationRole).toLongLong(), 90000);
+    }
+
+    void backendSaysWhenFfprobeIsMissing() {
+        QTemporaryDir dir;
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), dir.filePath("no-ffprobe"),
+                         dir.filePath("cache")});
+        backend.openLibrary(makeLibrary(dir.path()));
+        QTRY_COMPARE(backend.problem(), QString("ffprobe-missing"));
+    }
+
     void backendSaysWhatIsWrong() {
         QTemporaryDir dir;
         FakePicker picker;
-        Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
         backend.openLibrary(dir.filePath("gone"));
         QCOMPARE(backend.problem(), QString("missing-library"));
         QCOMPARE(backend.problemDetail(), dir.filePath("gone"));
@@ -761,8 +844,10 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
-        backend.openLibrary(makeLibrary(dir.path()));
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        const QString root = makeLibrary(dir.path());
+        QVERIFY(write(root + "/loose.mp3.len", "65\n"));
+        backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
 
         QQmlApplicationEngine engine;
@@ -786,6 +871,8 @@ private slots:
         QVERIFY(count);
         QCOMPARE(count->property("text").toString(), QString("6 tracks"));
         auto *nowPlaying = item(window->contentItem(), "nowPlaying");
+        // Lengths show beside the tracks once measured.
+        QTRY_COMPARE(item(window->contentItem(), "duration:loose")->property("text").toString(), QString("1:05"));
         QCOMPARE(nowPlaying->property("text").toString(), QString("Nothing playing"));
 
         // Down and Enter play the second track; Space pauses.
@@ -869,7 +956,7 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         FakePicker picker;
-        Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art")});
+        Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
 
         QQmlApplicationEngine engine;
         QStringList warnings;

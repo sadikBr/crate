@@ -1,5 +1,7 @@
 #include "library.h"
 
+#include "durations.h"
+
 #include <QCollator>
 #include <QDir>
 #include <QFileInfo>
@@ -318,18 +320,51 @@ QVariant TrackModel::data(const QModelIndex &index, int role) const {
         return path;
     case NumberRole:
         return index.row() + 1;
+    case DurationRole:
+        return m_durations ? m_durations->duration(path) : qint64(-1);
     }
     return {};
 }
 
 QHash<int, QByteArray> TrackModel::roleNames() const {
-    return {{TitleRole, "title"}, {FolderRole, "folder"}, {PathRole, "path"}, {NumberRole, "number"}};
+    return {{TitleRole, "title"}, {FolderRole, "folder"}, {PathRole, "path"}, {NumberRole, "number"},
+            {DurationRole, "duration"}};
+}
+
+void TrackModel::setDurations(Durations *durations) {
+    m_durations = durations;
+    connect(durations, &Durations::known, this, &TrackModel::durationKnown);
+}
+
+void TrackModel::durationKnown(const QString &path) {
+    const auto it = m_indexOf.constFind(path);
+    if (it == m_indexOf.constEnd())
+        return;
+    const int row = m_rowOf.value(*it, -1);
+    if (row >= 0)
+        emit dataChanged(index(row), index(row), {DurationRole});
+}
+
+qint64 TrackModel::totalDuration() const {
+    if (!m_durations || m_paths.isEmpty())
+        return -1;
+    qint64 total = 0;
+    for (const QString &path : m_paths) {
+        const qint64 length = m_durations->duration(path);
+        if (length < 0)
+            return -1;
+        total += length;
+    }
+    return total;
 }
 
 void TrackModel::setTracks(const QString &base, const QStringList &paths) {
     beginResetModel();
     m_base = base;
     m_paths = paths;
+    m_indexOf.clear();
+    for (int i = 0; i < paths.size(); ++i)
+        m_indexOf.insert(paths[i], i);
     refilter();
     endResetModel();
     emit countChanged();
@@ -356,6 +391,10 @@ void TrackModel::refilter() {
                         [&](const QString &w) { return where.contains(w, Qt::CaseInsensitive); }))
             m_visible << i;
     }
+    // Where each track shows, so a length that arrives finds its row at once.
+    m_rowOf = QList<int>(m_paths.size(), -1);
+    for (int row = 0; row < m_visible.size(); ++row)
+        m_rowOf[m_visible[row]] = row;
 }
 
 QString TrackModel::pathAt(int row) const {

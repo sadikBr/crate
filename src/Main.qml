@@ -50,6 +50,15 @@ ApplicationWindow {
                          : number(minutes) + ":" + two(seconds)
     }
 
+    // A library's length: "47 min", or "2 hr 5 min".
+    function span(ms) {
+        void translator.language
+        const minutes = Math.round(ms / 60000)
+        const hours = Math.floor(minutes / 60)
+        return hours > 0 ? qsTr("%1 hr %2 min").arg(count(hours)).arg(count(minutes % 60))
+                         : qsTr("%1 min").arg(count(Math.max(1, minutes)))
+    }
+
     function count(n) {
         void translator.language
         return n.toLocaleString(Qt.locale(), 'f', 0)
@@ -61,6 +70,7 @@ ApplicationWindow {
         case "unreadable-library": return qsTr("Can't read the folder %1.").arg(backend.problemDetail)
         case "play-failed": return qsTr("Can't play %1").arg(backend.problemDetail)
         case "picker-failed": return qsTr("Can't open the folder picker: %1").arg(backend.problemDetail)
+        case "ffprobe-missing": return qsTr("Can't show how long tracks are: ffprobe, part of ffmpeg, isn't installed.")
         }
         return ""
     }
@@ -476,6 +486,17 @@ ApplicationWindow {
                                             color: win.secondary
                                         }
                                         Label {
+                                            visible: backend.selectedDuration >= 0 && backend.filter === ""
+                                            text: "·"
+                                            color: win.secondary
+                                        }
+                                        Label {
+                                            objectName: "totalDuration"
+                                            visible: backend.selectedDuration >= 0 && backend.filter === ""
+                                            text: backend.selectedDuration >= 0 ? win.span(backend.selectedDuration) : ""
+                                            color: win.secondary
+                                        }
+                                        Label {
                                             visible: backend.selectedChildren > 0 && backend.filter === ""
                                             text: "·"
                                             color: win.secondary
@@ -639,6 +660,7 @@ ApplicationWindow {
                                     required property string title
                                     required property string folder
                                     required property string path
+                                    required property real duration
                                     readonly property bool current: index === win.trackRow
                                     readonly property bool focused: current && win.pane === 1
                                     readonly property bool nowPlaying: path === backend.currentPath
@@ -723,6 +745,14 @@ ApplicationWindow {
                                                 color: win.secondary
                                                 font.pixelSize: 12
                                             }
+                                        }
+                                        Label {
+                                            objectName: "duration:" + trackItem.title
+                                            Layout.minimumWidth: 44
+                                            horizontalAlignment: Text.AlignRight
+                                            text: trackItem.duration >= 0 ? win.clock(trackItem.duration) : ""
+                                            color: trackItem.nowPlaying ? theme.accent : win.secondary
+                                            font.pixelSize: 12
                                         }
                                     }
                                 }

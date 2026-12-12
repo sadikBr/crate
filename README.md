@@ -6,6 +6,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 
 - Plays mp3, flac, ogg, opus, m4a, aac, wav, aiff, wma, ape, wv, and more, through Qt Multimedia's FFmpeg backend.
 - Shows album art: a `cover`, `folder` or `front` picture beside the tracks (or in an `Artwork`, `Scans` or `Covers` folder), shared with an album's disc folders, or the picture inside the file. Each library shows its cover over a blur of it, and the bar shows the playing track's.
+- Shows how long each track is, and each library in all, measured with `ffprobe` (part of ffmpeg) a few files at a time in the background, starting with the library on screen. Lengths are cached in `~/.cache/crate/durations.tsv` and measured again only when a file changes.
 - Natural order, so `2 Song` comes before `10 Song`. Hidden files are skipped, and folders with no audio anywhere below them (artwork, scans) stay out of the tree.
 - Watches the library, so music copied in appears without a rescan.
 - Shows up as an MPRIS player, so the media keys, `playerctl`, and the Omarchy shell's media widget control it.

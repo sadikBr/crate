@@ -1,4 +1,6 @@
 {
+  "%1 hr %2 min": "%1 t %2 min",
+  "%1 min": "%1 min",
   "%Ln matches": {
     "one": "%Ln træf",
     "other": "%Ln træf"
@@ -14,6 +16,7 @@
   "Can't open the folder picker: %1": "Kan ikke åbne mappevælgeren: %1",
   "Can't play %1": "Kan ikke afspille %1",
   "Can't read the folder %1.": "Kan ikke læse mappen %1.",
+  "Can't show how long tracks are: ffprobe, part of ffmpeg, isn't installed.": "Kan ikke vise numrenes længde: ffprobe, en del af ffmpeg, er ikke installeret.",
   "Choose": "Vælg",
   "Choose Folder": "Vælg mappe",
   "Choose Music Folder": "Vælg musikmappe",

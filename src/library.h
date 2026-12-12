@@ -96,15 +96,23 @@ private:
     QList<int> m_rows;
 };
 
+class Durations;
+
 // The tracks of the selected library, narrowed by a filter as the user types.
 class TrackModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { TitleRole = Qt::UserRole + 1, FolderRole, PathRole, NumberRole };
+    enum Role { TitleRole = Qt::UserRole + 1, FolderRole, PathRole, NumberRole, DurationRole };
 
     explicit TrackModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
+
+    // Where the lengths come from; a row's length shows once it's known.
+    void setDurations(Durations *durations);
+    // The length of every track listed, or -1 until all of them are known.
+    qint64 totalDuration() const;
+    QStringList paths() const { return m_paths; }
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -123,7 +131,11 @@ signals:
 
 private:
     void refilter();
+    void durationKnown(const QString &path);
 
+    Durations *m_durations = nullptr;
+    QHash<QString, int> m_indexOf;
+    QList<int> m_rowOf;
     QString m_base;
     QStringList m_paths;
     QString m_filter;
