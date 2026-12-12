@@ -2,6 +2,10 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="IconButton.qml">IconButton.qml</file>
+        <file alias="CoverArt.qml">CoverArt.qml</file>
+        <file alias="SeekBar.qml">SeekBar.qml</file>
+        <file alias="PlayingBars.qml">PlayingBars.qml</file>
+        <file alias="Glyph.qml">Glyph.qml</file>
         <file alias="crate.svg">../share/crate.svg</file>
         <file alias="icons/chevron.svg">icons/chevron.svg</file>
         <file alias="icons/close.svg">icons/close.svg</file>

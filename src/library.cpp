@@ -3,6 +3,7 @@
 #include <QCollator>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -74,6 +75,75 @@ bool Library::isAudio(const QString &fileName) {
     if (fileName.startsWith('.'))
         return false;
     return extensions.contains(QFileInfo(fileName).suffix().toLower());
+}
+
+namespace {
+bool isImage(const QString &fileName) {
+    static const QSet<QString> extensions{"jpg", "jpeg", "png", "webp", "bmp", "gif"};
+    return !fileName.startsWith('.') && extensions.contains(QFileInfo(fileName).suffix().toLower());
+}
+
+// The preferred picture among a folder's images, by name.
+QString preferredImage(const QDir &dir, bool anyImage) {
+    static const QStringList preferred{"cover", "folder", "front", "album", "albumart", "albumartsmall", "artwork"};
+    QStringList images;
+    for (const QFileInfo &entry : dir.entryInfoList(QDir::Files, QDir::Name | QDir::IgnoreCase))
+        if (isImage(entry.fileName()))
+            images << entry.absoluteFilePath();
+    for (const QString &name : preferred)
+        for (const QString &image : images)
+            if (QFileInfo(image).completeBaseName().compare(name, Qt::CaseInsensitive) == 0)
+                return image;
+    // Anything that starts like one: "cover (front).jpg", "Folder-large.png".
+    for (const QString &name : preferred)
+        for (const QString &image : images)
+            if (QFileInfo(image).completeBaseName().startsWith(name, Qt::CaseInsensitive))
+                return image;
+    return anyImage && !images.isEmpty() ? images.first() : QString();
+}
+} // namespace
+
+QString Library::folderArt(const QString &folder) {
+    const QDir dir(folder);
+    if (const QString art = preferredImage(dir, false); !art.isEmpty())
+        return art;
+    static const QStringList artFolders{"artwork", "scans", "covers", "cover", "art", "images"};
+    for (const QFileInfo &sub : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot))
+        if (artFolders.contains(sub.fileName().toLower()))
+            if (const QString art = preferredImage(QDir(sub.absoluteFilePath()), true); !art.isEmpty())
+                return art;
+    return preferredImage(dir, true);
+}
+
+QString Library::trackArt(const QString &track, const QString &libraryRoot) {
+    const QString folder = QFileInfo(track).absolutePath();
+    if (const QString art = folderArt(folder); !art.isEmpty())
+        return art;
+    // Only a disc of an album ("Disc 2", "CD1") borrows its parent's
+    // picture; an album without one doesn't take its artist's.
+    static const QRegularExpression disc("^(disc|disk|cd|side)\\s*[-_.]?\\s*\\w{1,3}\\b",
+                                         QRegularExpression::CaseInsensitiveOption);
+    const QString parent = QFileInfo(folder).absolutePath();
+    const QString root = QDir::cleanPath(libraryRoot);
+    if (!root.isEmpty() && folder != root && (parent == root || parent.startsWith(root + '/'))
+        && disc.match(QFileInfo(folder).fileName()).hasMatch())
+        return folderArt(parent);
+    return {};
+}
+
+QString Library::libraryArt(const LibraryTree &tree, int node) {
+    if (node < 0 || node >= tree.size())
+        return {};
+    // Breadth first, so an artist shows their first album's cover rather
+    // than one from deep inside a bonus folder.
+    QList<int> queue{node};
+    for (int looked = 0; !queue.isEmpty() && looked < 40; ++looked) {
+        const int next = queue.takeFirst();
+        if (const QString art = folderArt(tree[next].path); !art.isEmpty())
+            return art;
+        queue << tree[next].children;
+    }
+    return {};
 }
 
 LibraryTree Library::scan(const QString &root, QStringList *folders) {

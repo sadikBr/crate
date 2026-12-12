@@ -2,6 +2,7 @@
 
 #include <QFileSystemWatcher>
 #include <QFutureWatcher>
+#include <QImage>
 #include <QObject>
 #include <QSettings>
 #include <QTimer>
@@ -23,12 +24,18 @@ class Backend : public QObject {
     Q_PROPERTY(int selectedLibrary READ selectedLibrary WRITE selectLibrary NOTIFY selectedLibraryChanged)
     Q_PROPERTY(QString selectedName READ selectedName NOTIFY selectedLibraryChanged)
     Q_PROPERTY(int selectedTotal READ selectedTotal NOTIFY selectedLibraryChanged)
+    // The libraries above the selected one, outermost first.
+    Q_PROPERTY(QStringList selectedTrail READ selectedTrail NOTIFY selectedLibraryChanged)
+    Q_PROPERTY(int selectedChildren READ selectedChildren NOTIFY selectedLibraryChanged)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY filterChanged)
 
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
     Q_PROPERTY(QString currentTitle READ currentTitle NOTIFY currentChanged)
     Q_PROPERTY(QString currentArtist READ currentArtist NOTIFY currentChanged)
     Q_PROPERTY(QString currentAlbum READ currentAlbum NOTIFY currentChanged)
+    // Pictures as URLs QML can show and MPRIS can hand on; empty when none.
+    Q_PROPERTY(QString artUrl READ artUrl NOTIFY artChanged)
+    Q_PROPERTY(QString selectedArtUrl READ selectedArtUrl NOTIFY selectedArtChanged)
     Q_PROPERTY(int queuePosition READ queuePosition NOTIFY currentChanged)
     Q_PROPERTY(int queueSize READ queueSize NOTIFY currentChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
@@ -55,6 +62,9 @@ public:
         FolderPicker *picker = nullptr;
         // Tests run without sound: playing then only moves the queue.
         bool audio = true;
+        // Where art embedded in a track is written so it has a URL;
+        // $XDG_RUNTIME_DIR/crate when empty.
+        QString artDirectory;
     };
 
     explicit Backend(QObject *parent = nullptr) : Backend(Options{}, parent) {}
@@ -68,12 +78,16 @@ public:
     int selectedLibrary() const { return m_selected; }
     QString selectedName() const;
     int selectedTotal() const;
+    QStringList selectedTrail() const;
+    int selectedChildren() const;
     QString filter() const { return m_filter; }
 
     QString currentPath() const { return m_queue.current(); }
     QString currentTitle() const;
     QString currentArtist() const { return m_artist; }
     QString currentAlbum() const { return m_album; }
+    QString artUrl() const;
+    QString selectedArtUrl() const;
     int queuePosition() const { return m_queue.position(); }
     int queueSize() const { return m_queue.size(); }
     bool playing() const { return m_playing; }
@@ -103,6 +117,9 @@ public:
     // Plays the track at this row of the track list, queueing the rest of
     // what the list shows.
     Q_INVOKABLE void playTrack(int row);
+    // Everything the list shows, from the top, or from anywhere when shuffled.
+    Q_INVOKABLE void playAll();
+    Q_INVOKABLE void shuffleAll();
     Q_INVOKABLE void togglePlay();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -139,6 +156,8 @@ signals:
     // reports these.
     void seeked(qint64 position);
     void raiseRequested();
+    void artChanged();
+    void selectedArtChanged();
 
 private:
     void scanFinished();
@@ -150,6 +169,8 @@ private:
     void setProblem(const QString &problem, const QString &detail = {});
     void ensurePlayer();
     void applyVolume();
+    void setArt(const QString &path);
+    void showEmbeddedArt(const QImage &image);
 
     QSettings m_settings;
     FolderPicker *m_picker = nullptr;
@@ -180,4 +201,10 @@ private:
     int m_repeat = RepeatOff;
     QString m_problem;
     QString m_problemDetail;
+
+    QString m_artDirectory;
+    QString m_art;
+    QString m_embeddedArt;
+    int m_embeddedCount = 0;
+    QString m_selectedArt;
 };

@@ -38,6 +38,17 @@ bool isAudio(const QString &fileName);
 // see audio arrive in one that had none.
 LibraryTree scan(const QString &root, QStringList *folders = nullptr);
 QStringList tracks(const LibraryTree &tree, int node);
+
+// The picture for a folder's music: cover, folder, front or album art beside
+// it, then in an Artwork, Scans or Covers folder inside it, then any image
+// beside it. Empty when there is none.
+QString folderArt(const QString &folder);
+// A track's picture: its folder's, or its parent's when it sits in a disc
+// folder of an album, as long as that is still inside the library.
+QString trackArt(const QString &track, const QString &libraryRoot);
+// A library's picture: its own folder's, or the first one in its
+// sub-libraries, looking at no more than a few dozen folders.
+QString libraryArt(const LibraryTree &tree, int node);
 } // namespace Library
 
 // The tree as a flat list of the rows that are showing: a row's sub-libraries

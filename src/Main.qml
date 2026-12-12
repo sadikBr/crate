@@ -1,14 +1,15 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Effects
 import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    width: 1100
-    height: 720
-    minimumWidth: 760
-    minimumHeight: 480
+    width: 1180
+    height: 760
+    minimumWidth: 820
+    minimumHeight: 520
     visible: true
     title: backend.currentPath !== "" ? backend.currentTitle + " — Crate" : "Crate"
     color: theme.background
@@ -19,9 +20,12 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color secondary: theme.colors.dark_foreground || theme.foreground
-    readonly property color divider: theme.colors.muted || theme.colors.selection || theme.foreground
-    readonly property color selection: theme.colors.selection || theme.accent
+    readonly property color secondary: theme.colors.dark_foreground || Qt.alpha(theme.foreground, 0.6)
+    readonly property color divider: Qt.alpha(theme.foreground, 0.08)
+    readonly property color selection: theme.colors.selection || Qt.alpha(theme.accent, 0.2)
+    readonly property color sidebar: theme.colors.dark_background || theme.background
+    readonly property color hover: Qt.alpha(theme.foreground, 0.05)
+    readonly property int small: Math.min(4, theme.radius)
 
     // Which side the keyboard moves through: 0 the libraries, 1 the tracks.
     property int pane: 1
@@ -30,8 +34,8 @@ ApplicationWindow {
     property bool searching: false
     // Single-key shortcuts are off while the search field has the keyboard.
     readonly property bool typing: searchField.activeFocus
-    readonly property int trackHeight: 48
-    readonly property int libraryHeight: 34
+    readonly property int trackHeight: 52
+    readonly property int libraryHeight: 36
 
     function clock(ms) {
         void translator.language
@@ -129,18 +133,19 @@ ApplicationWindow {
     Shortcut { sequence: "PgDown"; enabled: !win.typing; onActivated: win.move(win.page()) }
     Shortcut { sequence: "Home"; enabled: !win.typing; onActivated: win.move(-1000000) }
     Shortcut { sequence: "End"; enabled: !win.typing; onActivated: win.move(1000000) }
-    // Left and Right fold the library tree while it has the keyboard, and
-    // seek otherwise; mirrored in a right-to-left language.
+    // Left and Right fold the library tree while it has the keyboard, which
+    // mirrors in a right-to-left language, and seek otherwise, along the
+    // timeline, which doesn't.
     Shortcut {
         sequence: "Left"; enabled: !win.typing
-        onActivated: win.pane === 0 ? (win.rightToLeft ? win.right() : win.left()) : backend.seekBy(win.rightToLeft ? 5000 : -5000)
+        onActivated: win.pane === 0 ? (win.rightToLeft ? win.right() : win.left()) : backend.seekBy(-5000)
     }
     Shortcut {
         sequence: "Right"; enabled: !win.typing
-        onActivated: win.pane === 0 ? (win.rightToLeft ? win.left() : win.right()) : backend.seekBy(win.rightToLeft ? -5000 : 5000)
+        onActivated: win.pane === 0 ? (win.rightToLeft ? win.left() : win.right()) : backend.seekBy(5000)
     }
-    Shortcut { sequence: "Shift+Left"; enabled: !win.typing; onActivated: backend.seekBy(win.rightToLeft ? 30000 : -30000) }
-    Shortcut { sequence: "Shift+Right"; enabled: !win.typing; onActivated: backend.seekBy(win.rightToLeft ? -30000 : 30000) }
+    Shortcut { sequence: "Shift+Left"; enabled: !win.typing; onActivated: backend.seekBy(-30000) }
+    Shortcut { sequence: "Shift+Right"; enabled: !win.typing; onActivated: backend.seekBy(30000) }
     Shortcut { sequence: "N"; enabled: !win.typing; onActivated: backend.next() }
     Shortcut { sequence: "P"; enabled: !win.typing; onActivated: backend.previous() }
     Shortcut { sequence: "S"; enabled: !win.typing; onActivated: backend.shuffle = !backend.shuffle }
@@ -191,40 +196,45 @@ ApplicationWindow {
 
                 // The library tree.
                 Rectangle {
-                    Layout.preferredWidth: 300
+                    Layout.preferredWidth: 292
                     Layout.fillHeight: true
-                    color: theme.colors.lighter_background || theme.background
+                    color: win.sidebar
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 8
-                        spacing: 4
+                        anchors.topMargin: 14
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        anchors.bottomMargin: 10
+                        spacing: 6
 
                         RowLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 8
+                            Layout.leftMargin: 10
                             spacing: 4
 
                             Label {
-                                horizontalAlignment: Text.AlignLeft
                                 Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
                                 text: qsTr("Library")
-                                font.pixelSize: 12
+                                font.pixelSize: 11
                                 font.bold: true
+                                font.letterSpacing: 1.2
                                 font.capitalization: Font.AllUppercase
                                 color: win.secondary
                                 elide: Text.ElideRight
                             }
                             BusyIndicator {
                                 objectName: "scanning"
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
+                                Layout.preferredWidth: 22
+                                Layout.preferredHeight: 22
                                 running: backend.scanning
                                 visible: running
                             }
                             IconButton {
                                 glyph: "folder"
                                 size: 18
+                                icon.color: win.secondary
                                 tip: qsTr("Choose the library folder (O)")
                                 onClicked: backend.chooseLibrary()
                             }
@@ -236,6 +246,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
+                            spacing: 2
                             model: backend.libraries
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar {}
@@ -249,25 +260,26 @@ ApplicationWindow {
                                 required property bool hasChildren
                                 required property bool expanded
                                 readonly property bool current: index === backend.selectedLibrary
+                                readonly property bool focused: current && win.pane === 0
 
                                 width: ListView.view.width
                                 height: win.libraryHeight
 
                                 Rectangle {
                                     anchors.fill: parent
-                                    radius: Math.min(4, theme.radius)
-                                    color: libraryRow.current ? win.selection
-                                         : libraryHover.containsMouse ? Qt.alpha(win.selection, 0.4) : "transparent"
-                                    opacity: libraryRow.current && win.pane !== 0 ? 0.55 : 1
+                                    radius: win.small
+                                    color: libraryRow.current ? (libraryRow.focused ? win.selection : Qt.alpha(win.selection, 0.55))
+                                         : libraryHover.containsMouse ? win.hover : "transparent"
+                                    Behavior on color { ColorAnimation { duration: 120 } }
                                 }
                                 Rectangle {
                                     anchors.left: parent.left
                                     anchors.verticalCenter: parent.verticalCenter
                                     width: 3
-                                    height: parent.height - 12
-                                    radius: Math.min(2, theme.radius)
+                                    height: libraryRow.focused ? parent.height - 14 : 0
+                                    radius: 1.5
                                     color: theme.accent
-                                    visible: libraryRow.current && win.pane === 0
+                                    Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                 }
                                 MouseArea {
                                     id: libraryHover
@@ -281,8 +293,8 @@ ApplicationWindow {
                                 }
                                 RowLayout {
                                     anchors.fill: parent
-                                    anchors.leftMargin: 4 + libraryRow.depth * 16
-                                    anchors.rightMargin: 10
+                                    anchors.leftMargin: 4 + libraryRow.depth * 14
+                                    anchors.rightMargin: 8
                                     spacing: 2
 
                                     IconButton {
@@ -295,19 +307,31 @@ ApplicationWindow {
                                         enabled: libraryRow.hasChildren
                                         icon.color: win.secondary
                                         rotation: libraryRow.expanded ? 90 : (win.rightToLeft ? 180 : 0)
+                                        Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                         onClicked: backend.toggleLibrary(libraryRow.index)
                                     }
                                     Label {
-                                        horizontalAlignment: Text.AlignLeft
                                         Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignLeft
                                         text: libraryRow.name
                                         elide: Text.ElideRight
-                                        font.bold: libraryRow.index === 0
+                                        font.bold: libraryRow.index === 0 || libraryRow.current
+                                        color: libraryRow.current ? (theme.colors.bright_foreground || theme.foreground) : theme.foreground
                                     }
-                                    Label {
-                                        text: win.count(libraryRow.trackCount)
-                                        color: win.secondary
-                                        font.pixelSize: 12
+                                    // The count, in a pill that takes the accent when selected.
+                                    Rectangle {
+                                        Layout.preferredWidth: Math.max(24, countLabel.implicitWidth + 12)
+                                        Layout.preferredHeight: 20
+                                        radius: Math.min(10, theme.radius)
+                                        color: libraryRow.current ? Qt.alpha(theme.accent, 0.22) : Qt.alpha(theme.foreground, 0.06)
+                                        Label {
+                                            id: countLabel
+                                            anchors.centerIn: parent
+                                            text: win.count(libraryRow.trackCount)
+                                            color: libraryRow.current ? theme.accent : win.secondary
+                                            font.pixelSize: 11
+                                            font.bold: libraryRow.current
+                                        }
                                     }
                                 }
                             }
@@ -331,35 +355,227 @@ ApplicationWindow {
                     color: win.divider
                 }
 
-                // The selected library's tracks.
+                // The selected library: its cover and name over a blur of
+                // the cover, then its tracks.
                 Item {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
+                    clip: true
 
                     ColumnLayout {
                         anchors.fill: parent
-                        anchors.margins: 16
-                        anchors.bottomMargin: 8
-                        spacing: 8
+                        spacing: 0
+
+                        Item {
+                            id: hero
+                            objectName: "hero"
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 232
+                            visible: backend.libraries.count > 0
+
+                            Rectangle {
+                                anchors.fill: parent
+                                gradient: Gradient {
+                                    GradientStop { position: 0; color: Qt.alpha(theme.accent, theme.light ? 0.16 : 0.2) }
+                                    GradientStop { position: 1; color: theme.background }
+                                }
+                            }
+                            Image {
+                                id: heroArt
+                                anchors.fill: parent
+                                source: backend.selectedArtUrl
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                sourceSize: Qt.size(160, 160)
+                                visible: false
+                            }
+                            MultiEffect {
+                                anchors.fill: parent
+                                source: heroArt
+                                autoPaddingEnabled: false
+                                blurEnabled: true
+                                blur: 1.0
+                                blurMax: 64
+                                saturation: 0.15
+                                opacity: heroArt.status === Image.Ready && backend.selectedArtUrl !== "" ? (theme.light ? 0.45 : 0.55) : 0
+                                Behavior on opacity { NumberAnimation { duration: 300 } }
+                            }
+                            // Fades the blur into the page, so the list
+                            // reads on plain background.
+                            Rectangle {
+                                anchors.fill: parent
+                                gradient: Gradient {
+                                    GradientStop { position: 0; color: Qt.alpha(theme.background, 0.25) }
+                                    GradientStop { position: 0.6; color: Qt.alpha(theme.background, 0.65) }
+                                    GradientStop { position: 1; color: theme.background }
+                                }
+                            }
+
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 28
+                                anchors.rightMargin: 24
+                                anchors.topMargin: 28
+                                anchors.bottomMargin: 18
+                                spacing: 24
+
+                                CoverArt {
+                                    objectName: "libraryArt"
+                                    Layout.preferredWidth: 172
+                                    Layout.preferredHeight: 172
+                                    Layout.alignment: Qt.AlignBottom
+                                    source: backend.selectedArtUrl
+                                    radius: theme.radius
+                                    layer.enabled: true
+                                    layer.effect: MultiEffect {
+                                        shadowEnabled: true
+                                        shadowBlur: 0.9
+                                        shadowOpacity: theme.light ? 0.25 : 0.55
+                                        shadowVerticalOffset: 8
+                                        autoPaddingEnabled: true
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.alignment: Qt.AlignBottom
+                                    spacing: 2
+
+                                    Label {
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignLeft
+                                        text: backend.selectedTrail.length > 0 ? backend.selectedTrail.join(win.rightToLeft ? "  ‹  " : "  ›  ")
+                                                                               : qsTr("Library")
+                                        font.pixelSize: 12
+                                        font.bold: true
+                                        font.letterSpacing: 0.6
+                                        color: win.secondary
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Label {
+                                        objectName: "libraryName"
+                                        Layout.fillWidth: true
+                                        horizontalAlignment: Text.AlignLeft
+                                        text: backend.selectedName
+                                        font.pixelSize: 38
+                                        font.weight: Font.Black
+                                        fontSizeMode: Text.HorizontalFit
+                                        minimumPixelSize: 22
+                                        elide: Text.ElideRight
+                                        color: theme.colors.bright_foreground || theme.foreground
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Label {
+                                            objectName: "trackCount"
+                                            horizontalAlignment: Text.AlignLeft
+                                            text: backend.filter !== ""
+                                                  ? qsTr("%Ln matches", "", backend.tracks.count)
+                                                  : qsTr("%Ln tracks", "", backend.selectedTotal)
+                                            color: win.secondary
+                                        }
+                                        Label {
+                                            visible: backend.selectedChildren > 0 && backend.filter === ""
+                                            text: "·"
+                                            color: win.secondary
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignLeft
+                                            visible: backend.selectedChildren > 0 && backend.filter === ""
+                                            text: qsTr("%Ln sub-libraries", "", backend.selectedChildren)
+                                            color: win.secondary
+                                            elide: Text.ElideRight
+                                        }
+                                        Item {
+                                            Layout.fillWidth: true
+                                            visible: !(backend.selectedChildren > 0 && backend.filter === "")
+                                        }
+                                    }
+
+                                    RowLayout {
+                                        Layout.topMargin: 14
+                                        spacing: 10
+
+                                        Button {
+                                            id: playAllButton
+                                            objectName: "playAll"
+                                            text: qsTr("Play")
+                                            highlighted: true
+                                            enabled: backend.tracks.count > 0
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: backend.playAll()
+                                            // A highlighted button colors its caption by Material's own rule.
+                                            contentItem: RowLayout {
+                                                spacing: 6
+                                                Glyph {
+                                                    glyph: "play"
+                                                    size: 18
+                                                    color: theme.accentForeground
+                                                }
+                                                Label {
+                                                    text: playAllButton.text
+                                                    font: playAllButton.font
+                                                    color: theme.accentForeground
+                                                }
+                                            }
+                                        }
+                                        Button {
+                                            id: shuffleAllButton
+                                            text: qsTr("Shuffle")
+                                            flat: true
+                                            enabled: backend.tracks.count > 0
+                                            focusPolicy: Qt.NoFocus
+                                            Material.roundedScale: theme.radius
+                                            onClicked: backend.shuffleAll()
+                                            contentItem: RowLayout {
+                                                spacing: 6
+                                                Glyph {
+                                                    glyph: "shuffle"
+                                                    size: 16
+                                                }
+                                                Label {
+                                                    text: shuffleAllButton.text
+                                                    font: shuffleAllButton.font
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                IconButton {
+                                    Layout.alignment: Qt.AlignBottom
+                                    glyph: "search"
+                                    active: win.searching || backend.filter !== ""
+                                    tip: qsTr("Search this library (/)")
+                                    onClicked: win.searching || backend.filter !== "" ? win.closeSearch() : win.openSearch()
+                                }
+                            }
+                        }
 
                         Rectangle {
                             objectName: "problem"
                             Layout.fillWidth: true
+                            Layout.leftMargin: 20
+                            Layout.rightMargin: 20
+                            Layout.topMargin: 12
                             Layout.preferredHeight: problemLabel.implicitHeight + 20
                             visible: backend.problem !== ""
-                            radius: Math.min(4, theme.radius)
-                            color: Qt.alpha(theme.colors.red || "#e05555", 0.18)
-                            border.color: theme.colors.red || "#e05555"
+                            radius: win.small
+                            color: Qt.alpha(theme.colors.red || "#e05555", 0.15)
+                            border.color: Qt.alpha(theme.colors.red || "#e05555", 0.7)
 
                             RowLayout {
                                 anchors.fill: parent
-                                anchors.leftMargin: 12
+                                anchors.leftMargin: 14
                                 anchors.rightMargin: 4
                                 Label {
-                                    horizontalAlignment: Text.AlignLeft
                                     id: problemLabel
                                     objectName: "problemText"
                                     Layout.fillWidth: true
+                                    horizontalAlignment: Text.AlignLeft
                                     text: win.problemText()
                                     wrapMode: Text.Wrap
                                 }
@@ -372,47 +588,13 @@ ApplicationWindow {
                             }
                         }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            visible: backend.libraries.count > 0
-                            spacing: 12
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 0
-                                Label {
-                                    horizontalAlignment: Text.AlignLeft
-                                    objectName: "libraryName"
-                                    Layout.fillWidth: true
-                                    text: backend.selectedName
-                                    font.pixelSize: 26
-                                    font.bold: true
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    horizontalAlignment: Text.AlignLeft
-                                    objectName: "trackCount"
-                                    Layout.fillWidth: true
-                                    text: backend.filter !== ""
-                                          ? qsTr("%Ln matches", "", backend.tracks.count)
-                                          : qsTr("%Ln tracks", "", backend.selectedTotal)
-                                    color: win.secondary
-                                    elide: Text.ElideRight
-                                }
-                            }
-                            IconButton {
-                                glyph: "search"
-                                active: win.searching || backend.filter !== ""
-                                tip: qsTr("Search this library (/)")
-                                onClicked: win.searching || backend.filter !== "" ? win.closeSearch() : win.openSearch()
-                            }
-                        }
-
                         TextField {
                             id: searchField
                             objectName: "search"
                             Layout.fillWidth: true
-                            Layout.topMargin: 6
+                            Layout.leftMargin: 20
+                            Layout.rightMargin: 20
+                            Layout.topMargin: 10
                             visible: win.searching || backend.filter !== ""
                             placeholderText: qsTr("Search this library")
                             text: backend.filter
@@ -441,10 +623,15 @@ ApplicationWindow {
                                 id: trackList
                                 objectName: "tracks"
                                 anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 12
+                                anchors.topMargin: 6
                                 clip: true
+                                spacing: 2
                                 model: backend.tracks
                                 boundsBehavior: Flickable.StopAtBounds
                                 ScrollBar.vertical: ScrollBar {}
+                                footer: Item { height: 12 }
 
                                 delegate: Item {
                                     id: trackItem
@@ -453,6 +640,7 @@ ApplicationWindow {
                                     required property string folder
                                     required property string path
                                     readonly property bool current: index === win.trackRow
+                                    readonly property bool focused: current && win.pane === 1
                                     readonly property bool nowPlaying: path === backend.currentPath
 
                                     width: ListView.view.width
@@ -460,19 +648,19 @@ ApplicationWindow {
 
                                     Rectangle {
                                         anchors.fill: parent
-                                        radius: Math.min(4, theme.radius)
-                                        color: trackItem.current ? win.selection
-                                             : trackHover.containsMouse ? Qt.alpha(win.selection, 0.4) : "transparent"
-                                        opacity: trackItem.current && win.pane !== 1 ? 0.55 : 1
+                                        radius: win.small
+                                        color: trackItem.current ? (trackItem.focused ? win.selection : Qt.alpha(win.selection, 0.55))
+                                             : trackHover.containsMouse ? win.hover : "transparent"
+                                        Behavior on color { ColorAnimation { duration: 120 } }
                                     }
                                     Rectangle {
                                         anchors.left: parent.left
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 3
-                                        height: parent.height - 14
-                                        radius: Math.min(2, theme.radius)
+                                        height: trackItem.focused ? parent.height - 18 : 0
+                                        radius: 1.5
                                         color: theme.accent
-                                        visible: trackItem.current && win.pane === 1
+                                        Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
                                     }
                                     MouseArea {
                                         id: trackHover
@@ -487,42 +675,48 @@ ApplicationWindow {
                                     RowLayout {
                                         anchors.fill: parent
                                         anchors.leftMargin: 8
-                                        anchors.rightMargin: 12
-                                        spacing: 8
+                                        anchors.rightMargin: 14
+                                        spacing: 10
 
+                                        // The number, the playing bars, or a play button under the pointer.
                                         Item {
                                             Layout.preferredWidth: 40
                                             Layout.fillHeight: true
                                             Label {
                                                 anchors.centerIn: parent
-                                                visible: !trackItem.nowPlaying
+                                                visible: !trackItem.nowPlaying && !trackHover.containsMouse
                                                 text: win.count(trackItem.index + 1)
                                                 color: win.secondary
                                                 font.pixelSize: 12
                                             }
+                                            PlayingBars {
+                                                anchors.centerIn: parent
+                                                visible: trackItem.nowPlaying && !trackHover.containsMouse
+                                                running: backend.playing && visible
+                                            }
                                             IconButton {
                                                 anchors.centerIn: parent
-                                                visible: trackItem.nowPlaying
-                                                glyph: backend.playing ? "pause" : "play"
+                                                visible: trackHover.containsMouse
+                                                glyph: trackItem.nowPlaying && backend.playing ? "pause" : "play"
                                                 size: 18
-                                                active: true
-                                                onClicked: backend.togglePlay()
+                                                active: trackItem.nowPlaying
+                                                onClicked: trackItem.nowPlaying ? backend.togglePlay() : backend.playTrack(trackItem.index)
                                             }
                                         }
                                         ColumnLayout {
                                             Layout.fillWidth: true
-                                            spacing: 0
+                                            spacing: 1
                                             Label {
-                                                horizontalAlignment: Text.AlignLeft
                                                 Layout.fillWidth: true
+                                                horizontalAlignment: Text.AlignLeft
                                                 text: trackItem.title
                                                 elide: Text.ElideRight
                                                 color: trackItem.nowPlaying ? theme.accent : theme.foreground
-                                                font.bold: trackItem.nowPlaying
+                                                font.weight: trackItem.nowPlaying ? Font.DemiBold : Font.Normal
                                             }
                                             Label {
-                                                horizontalAlignment: Text.AlignLeft
                                                 Layout.fillWidth: true
+                                                horizontalAlignment: Text.AlignLeft
                                                 visible: trackItem.folder !== ""
                                                 text: trackItem.folder
                                                 elide: Text.ElideMiddle
@@ -538,15 +732,30 @@ ApplicationWindow {
                             ColumnLayout {
                                 objectName: "empty"
                                 anchors.centerIn: parent
-                                width: Math.min(parent.width - 32, 420)
+                                width: Math.min(parent.width - 48, 440)
                                 visible: trackList.count === 0
-                                spacing: 12
+                                spacing: 14
 
+                                Rectangle {
+                                    Layout.alignment: Qt.AlignHCenter
+                                    Layout.preferredWidth: 88
+                                    Layout.preferredHeight: 88
+                                    visible: backend.libraryPath === ""
+                                    radius: width / 2
+                                    color: Qt.alpha(theme.accent, 0.14)
+                                    Glyph {
+                                        anchors.centerIn: parent
+                                        glyph: "music"
+                                        size: 40
+                                        color: theme.accent
+                                    }
+                                }
                                 Label {
                                     Layout.fillWidth: true
                                     horizontalAlignment: Text.AlignHCenter
                                     wrapMode: Text.Wrap
-                                    font.pixelSize: 20
+                                    font.pixelSize: 22
+                                    font.bold: true
                                     text: backend.libraryPath === "" ? qsTr("Pick a folder of music")
                                         : backend.scanning && backend.libraries.count === 0 ? qsTr("Looking for music…")
                                         : backend.filter !== "" ? qsTr("Nothing matches “%1”").arg(backend.filter)
@@ -563,6 +772,7 @@ ApplicationWindow {
                                 Button {
                                     id: chooseButton
                                     Layout.alignment: Qt.AlignHCenter
+                                    Layout.topMargin: 6
                                     visible: backend.libraryPath === ""
                                     text: qsTr("Choose Folder")
                                     highlighted: true
@@ -583,12 +793,35 @@ ApplicationWindow {
                 }
             }
 
-            // What's playing, and the controls.
+            // What's playing: its cover and name, the controls in the middle,
+            // and the volume, over a faint blur of the cover.
             Rectangle {
+                objectName: "nowPlayingBar"
                 Layout.fillWidth: true
-                Layout.preferredHeight: 104
-                color: theme.colors.dark_background || theme.background
+                Layout.preferredHeight: 96
+                color: win.sidebar
+                clip: true
 
+                Image {
+                    id: barArt
+                    anchors.fill: parent
+                    source: backend.artUrl
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    sourceSize: Qt.size(160, 160)
+                    visible: false
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: barArt
+                    autoPaddingEnabled: false
+                    blurEnabled: true
+                    blur: 1.0
+                    blurMax: 64
+                    saturation: 0.1
+                    opacity: barArt.status === Image.Ready && backend.artUrl !== "" ? (theme.light ? 0.18 : 0.22) : 0
+                    Behavior on opacity { NumberAnimation { duration: 300 } }
+                }
                 Rectangle {
                     anchors.top: parent.top
                     width: parent.width
@@ -596,84 +829,43 @@ ApplicationWindow {
                     color: win.divider
                 }
 
-                ColumnLayout {
+                RowLayout {
+                    id: bar
                     anchors.fill: parent
-                    anchors.leftMargin: 16
-                    anchors.rightMargin: 16
-                    anchors.topMargin: 6
-                    anchors.bottomMargin: 10
-                    spacing: 0
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 20
+                    spacing: 16
+                    readonly property real side: (width - 32) * 0.3
 
+                    // The track.
                     RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
+                        Layout.preferredWidth: bar.side
+                        Layout.maximumWidth: bar.side
+                        spacing: 14
 
-                        Label {
-                            objectName: "position"
-                            Layout.minimumWidth: 44
-                            horizontalAlignment: Text.AlignRight
-                            text: win.clock(backend.position)
-                            color: win.secondary
-                            font.pixelSize: 12
+                        CoverArt {
+                            objectName: "nowPlayingArt"
+                            Layout.preferredWidth: 68
+                            Layout.preferredHeight: 68
+                            source: backend.artUrl
+                            radius: win.small
+                            visible: backend.currentPath !== ""
                         }
-                        Slider {
-                            id: seekBar
-                            objectName: "seek"
-                            Layout.fillWidth: true
-                            from: 0
-                            to: Math.max(1, backend.duration)
-                            value: backend.position
-                            enabled: backend.duration > 0
-                            focusPolicy: Qt.NoFocus
-                            onMoved: backend.seek(value)
-                        }
-                        Label {
-                            Layout.minimumWidth: 44
-                            text: win.clock(backend.duration)
-                            color: win.secondary
-                            font.pixelSize: 12
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 4
-
-                        IconButton {
-                            glyph: "previous"
-                            tip: qsTr("Previous (P)")
-                            onClicked: backend.previous()
-                        }
-                        IconButton {
-                            objectName: "playButton"
-                            glyph: backend.playing ? "pause" : "play"
-                            size: 30
-                            active: true
-                            tip: qsTr("Play or pause (Space)")
-                            onClicked: backend.togglePlay()
-                        }
-                        IconButton {
-                            glyph: "next"
-                            tip: qsTr("Next (N)")
-                            onClicked: backend.next()
-                        }
-
                         ColumnLayout {
                             Layout.fillWidth: true
-                            Layout.leftMargin: 12
-                            spacing: 0
+                            spacing: 2
                             Label {
-                                horizontalAlignment: Text.AlignLeft
                                 objectName: "nowPlaying"
                                 Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
                                 text: backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing")
                                 color: backend.currentPath !== "" ? theme.foreground : win.secondary
-                                font.bold: backend.currentPath !== ""
+                                font.weight: backend.currentPath !== "" ? Font.DemiBold : Font.Normal
                                 elide: Text.ElideRight
                             }
                             Label {
-                                horizontalAlignment: Text.AlignLeft
                                 Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
                                 visible: text !== ""
                                 text: [backend.currentArtist, backend.currentAlbum].filter(s => s !== "").join(" — ")
                                 color: win.secondary
@@ -681,38 +873,125 @@ ApplicationWindow {
                                 elide: Text.ElideRight
                             }
                         }
+                    }
 
-                        IconButton {
-                            objectName: "shuffleButton"
-                            glyph: "shuffle"
-                            active: backend.shuffle
-                            icon.color: backend.shuffle ? theme.accent : win.secondary
-                            tip: qsTr("Shuffle (S)")
-                            onClicked: backend.shuffle = !backend.shuffle
+                    // The controls over the seek bar. Playback controls and
+                    // timelines read left to right in every language.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        LayoutMirroring.enabled: false
+                        LayoutMirroring.childrenInherit: true
+
+                        RowLayout {
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: 6
+
+                            IconButton {
+                                objectName: "shuffleButton"
+                                glyph: "shuffle"
+                                size: 18
+                                active: backend.shuffle
+                                icon.color: backend.shuffle ? theme.accent : win.secondary
+                                tip: qsTr("Shuffle (S)")
+                                onClicked: backend.shuffle = !backend.shuffle
+                            }
+                            IconButton {
+                                glyph: "previous"
+                                tip: qsTr("Previous (P)")
+                                onClicked: backend.previous()
+                            }
+                            // The one round thing: a circle at any rounding.
+                            RoundButton {
+                                id: playButton
+                                objectName: "playButton"
+                                Layout.preferredWidth: 52
+                                Layout.preferredHeight: 52
+                                highlighted: true
+                                focusPolicy: Qt.NoFocus
+                                Material.elevation: 0
+                                icon.source: backend.playing ? "qrc:/icons/pause.svg" : "qrc:/icons/play.svg"
+                                icon.width: 22
+                                icon.height: 22
+                                icon.color: theme.accentForeground
+                                scale: pressed ? 0.94 : hovered ? 1.05 : 1
+                                Behavior on scale { NumberAnimation { duration: 100 } }
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Play or pause (Space)")
+                                onClicked: backend.togglePlay()
+                            }
+                            IconButton {
+                                glyph: "next"
+                                tip: qsTr("Next (N)")
+                                onClicked: backend.next()
+                            }
+                            IconButton {
+                                objectName: "repeatButton"
+                                glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
+                                size: 18
+                                icon.color: backend.repeat !== 0 ? theme.accent : win.secondary
+                                tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
+                                   : backend.repeat === 1 ? qsTr("Repeating the library (R)")
+                                   : qsTr("Repeat (R)")
+                                onClicked: backend.cycleRepeat()
+                            }
                         }
-                        IconButton {
-                            objectName: "repeatButton"
-                            glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
-                            icon.color: backend.repeat !== 0 ? theme.accent : win.secondary
-                            tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
-                               : backend.repeat === 1 ? qsTr("Repeating the library (R)")
-                               : qsTr("Repeat (R)")
-                            onClicked: backend.cycleRepeat()
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 640
+                            Layout.alignment: Qt.AlignHCenter
+                            spacing: 10
+
+                            Label {
+                                objectName: "position"
+                                Layout.minimumWidth: 40
+                                horizontalAlignment: Text.AlignRight
+                                text: win.clock(backend.position)
+                                color: win.secondary
+                                font.pixelSize: 11
+                            }
+                            SeekBar {
+                                id: seekBar
+                                objectName: "seek"
+                                Layout.fillWidth: true
+                                from: 0
+                                to: Math.max(1, backend.duration)
+                                value: backend.position
+                                enabled: backend.duration > 0
+                                onMoved: backend.seek(value)
+                            }
+                            Label {
+                                Layout.minimumWidth: 40
+                                horizontalAlignment: Text.AlignLeft
+                                text: win.clock(backend.duration)
+                                color: win.secondary
+                                font.pixelSize: 11
+                            }
                         }
+                    }
+
+                    // The volume.
+                    RowLayout {
+                        Layout.preferredWidth: bar.side
+                        Layout.maximumWidth: bar.side
+                        spacing: 4
+
+                        Item { Layout.fillWidth: true }
                         IconButton {
-                            Layout.leftMargin: 8
                             glyph: backend.muted || backend.volume === 0 ? "mute" : "volume"
+                            size: 18
                             icon.color: win.secondary
                             tip: qsTr("Mute (M)")
                             onClicked: backend.muted = !backend.muted
                         }
-                        Slider {
+                        SeekBar {
                             objectName: "volume"
                             Layout.preferredWidth: 120
                             from: 0
                             to: 1
                             value: backend.muted ? 0 : backend.volume
-                            focusPolicy: Qt.NoFocus
                             onMoved: backend.volume = value
                         }
                     }
@@ -727,15 +1006,15 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         focus: true
-        padding: 24
+        padding: 28
         background: Rectangle {
-            color: theme.background
-            border.color: win.selection
+            color: win.sidebar
+            border.color: win.divider
             radius: theme.radius
         }
 
         ColumnLayout {
-            spacing: 6
+            spacing: 7
             // A popup is not an Item and doesn't inherit the window's
             // mirroring, so its content opts in.
             LayoutMirroring.enabled: win.rightToLeft
@@ -743,9 +1022,9 @@ ApplicationWindow {
 
             Label {
                 text: qsTr("Shortcuts")
-                font.pixelSize: 18
+                font.pixelSize: 20
                 font.bold: true
-                Layout.bottomMargin: 8
+                Layout.bottomMargin: 10
             }
 
             Repeater {
@@ -769,13 +1048,29 @@ ApplicationWindow {
                 ]
                 delegate: RowLayout {
                     required property var modelData
-                    spacing: 24
+                    spacing: 20
 
-                    Label {
-                        Layout.preferredWidth: 96
-                        text: modelData.keys
-                        color: theme.accent
-                        font.bold: true
+                    // Each key in a small keycap.
+                    Item {
+                        Layout.preferredWidth: 104
+                        Layout.preferredHeight: 24
+                        Rectangle {
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: keyLabel.implicitWidth + 14
+                            height: 24
+                            radius: win.small
+                            color: Qt.alpha(theme.foreground, 0.07)
+                            border.color: Qt.alpha(theme.foreground, 0.12)
+                            Label {
+                                id: keyLabel
+                                anchors.centerIn: parent
+                                text: modelData.keys
+                                color: theme.accent
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                        }
                     }
                     Label { text: modelData.action }
                 }

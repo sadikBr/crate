@@ -1,10 +1,13 @@
 #include "backend.h"
 
 #include <QAudioOutput>
+#include <QCoreApplication>
+#include <QFile>
 #include <QDir>
 #include <QFileInfo>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
+#include <QRandomGenerator>
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtAudio>
@@ -27,7 +30,10 @@ constexpr qint64 restartAfter = 3000;
 
 Backend::Backend(const Options &options, QObject *parent)
     : QObject(parent), m_settings(settingsFile(options.settingsPath), QSettings::IniFormat),
-      m_picker(options.picker), m_audio(options.audio) {
+      m_picker(options.picker), m_audio(options.audio),
+      m_artDirectory(!options.artDirectory.isEmpty()
+                         ? options.artDirectory
+                         : QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation) + "/crate") {
     m_volume = std::clamp(m_settings.value("volume", 0.8).toDouble(), 0.0, 1.0);
     m_shuffle = m_settings.value("shuffle", false).toBool();
     m_repeat = std::clamp(m_settings.value("repeat", int(RepeatOff)).toInt(), int(RepeatOff), int(RepeatOne));
@@ -54,6 +60,44 @@ Backend::Backend(const Options &options, QObject *parent)
 
 Backend::~Backend() {
     m_scan.waitForFinished();
+    if (!m_embeddedArt.isEmpty())
+        QFile::remove(m_embeddedArt);
+}
+
+QString Backend::artUrl() const {
+    return m_art.isEmpty() ? QString() : QUrl::fromLocalFile(m_art).toString();
+}
+
+QString Backend::selectedArtUrl() const {
+    return m_selectedArt.isEmpty() ? QString() : QUrl::fromLocalFile(m_selectedArt).toString();
+}
+
+void Backend::setArt(const QString &path) {
+    if (path == m_art)
+        return;
+    m_art = path;
+    emit artChanged();
+}
+
+void Backend::showEmbeddedArt(const QImage &image) {
+    // A picture inside the file has no path of its own: write it where it
+    // has one, under a new name each time so nothing shows a cached old one.
+    if (image.isNull() || !QDir().mkpath(m_artDirectory))
+        return;
+    const QString path = QStringLiteral("%1/cover-%2-%3.png")
+                             .arg(m_artDirectory)
+                             .arg(QCoreApplication::applicationPid())
+                             .arg(++m_embeddedCount);
+    const QImage scaled = image.width() > 1024 || image.height() > 1024
+                              ? image.scaled(1024, 1024, Qt::KeepAspectRatio, Qt::SmoothTransformation)
+                              : image;
+    if (!scaled.save(path, "PNG"))
+        return;
+    const QString old = m_embeddedArt;
+    m_embeddedArt = path;
+    setArt(path);
+    if (!old.isEmpty())
+        QFile::remove(old);
 }
 
 QString Backend::selectedName() const {
@@ -64,6 +108,19 @@ QString Backend::selectedName() const {
 int Backend::selectedTotal() const {
     const int node = m_libraries.nodeAt(m_selected);
     return node >= 0 ? m_libraries.tree()[node].total : 0;
+}
+
+QStringList Backend::selectedTrail() const {
+    QStringList trail;
+    const LibraryTree &tree = m_libraries.tree();
+    for (int node = m_libraries.nodeAt(m_selected); node >= 0 && tree[node].parent >= 0; node = tree[node].parent)
+        trail.prepend(tree[tree[node].parent].name);
+    return trail;
+}
+
+int Backend::selectedChildren() const {
+    const int node = m_libraries.nodeAt(m_selected);
+    return node >= 0 ? int(m_libraries.tree()[node].children.size()) : 0;
 }
 
 QString Backend::currentTitle() const {
@@ -157,6 +214,11 @@ void Backend::scanFinished() {
 
 void Backend::showSelectedTracks() {
     const int node = m_libraries.nodeAt(m_selected);
+    const QString art = Library::libraryArt(m_libraries.tree(), node);
+    if (art != m_selectedArt) {
+        m_selectedArt = art;
+        emit selectedArtChanged();
+    }
     if (node < 0) {
         m_tracks.setTracks({}, {});
         return;
@@ -231,6 +293,17 @@ void Backend::playTrack(int row) {
     startCurrent();
 }
 
+void Backend::playAll() {
+    const int count = m_tracks.rowCount();
+    if (count > 0)
+        playTrack(m_shuffle ? int(QRandomGenerator::global()->bounded(count)) : 0);
+}
+
+void Backend::shuffleAll() {
+    setShuffle(true);
+    playAll();
+}
+
 void Backend::ensurePlayer() {
     // Made on the first play, not at launch: Qt Multimedia's FFmpeg backend
     // probes the GPU's decoders when the first player is created, which
@@ -261,6 +334,11 @@ void Backend::ensurePlayer() {
         if (m_artist.isEmpty())
             m_artist = data.stringValue(QMediaMetaData::AlbumArtist).trimmed();
         m_album = data.stringValue(QMediaMetaData::AlbumTitle).trimmed();
+        // A picture beside the music wins; the one inside the file is for
+        // music kept without one.
+        if (m_art.isEmpty() || m_art == m_embeddedArt) {
+            showEmbeddedArt(data.value(QMediaMetaData::CoverArtImage).value<QImage>());
+        }
         emit currentChanged();
     });
     connect(m_player, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error error, const QString &message) {
@@ -282,6 +360,7 @@ void Backend::startCurrent() {
     emit currentChanged();
     emit positionChanged();
     emit durationChanged();
+    setArt(m_queue.isEmpty() ? QString() : Library::trackArt(m_queue.current(), m_libraryPath));
     if (m_queue.isEmpty()) {
         stop();
         return;

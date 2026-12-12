@@ -3,6 +3,10 @@
     "one": "%Ln match",
     "other": "%Ln matches"
   },
+  "%Ln sub-libraries": {
+    "one": "%Ln sub-library",
+    "other": "%Ln sub-libraries"
+  },
   "%Ln tracks": {
     "one": "%Ln track",
     "other": "%Ln tracks"
@@ -31,6 +35,7 @@
   "Nothing matches “%1”": "Nothing matches “%1”",
   "Nothing playing": "Nothing playing",
   "Pick a folder of music": "Pick a folder of music",
+  "Play": "Play",
   "Play or pause": "Play or pause",
   "Play or pause (Space)": "Play or pause (Space)",
   "Play the selected track, or the whole library": "Play the selected track, or the whole library",

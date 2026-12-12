@@ -16,6 +16,8 @@ public:
     ~Mpris() override;
 
     Backend *backend() const { return m_backend; }
+    // The bus name it took: .crate, or .crate.instance<pid> beside another.
+    QString serviceName() const { return m_service; }
     QVariantMap metadata() const;
     QString playbackStatus() const;
 

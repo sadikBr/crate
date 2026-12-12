@@ -34,6 +34,7 @@ Mpris::Mpris(Backend *backend, QObject *parent) : QObject(parent), m_backend(bac
     connect(backend, &Backend::currentChanged, this, [this] {
         changed({{"Metadata", metadata()}, {"PlaybackStatus", playbackStatus()}});
     });
+    connect(backend, &Backend::artChanged, this, [this] { changed({{"Metadata", metadata()}}); });
     connect(backend, &Backend::durationChanged, this, [this] { changed({{"Metadata", metadata()}}); });
     connect(backend, &Backend::volumeChanged, this, [this] {
         changed({{"Volume", m_backend->muted() ? 0.0 : m_backend->volume()}});
@@ -68,6 +69,8 @@ QVariantMap Mpris::metadata() const {
         data["mpris:length"] = qlonglong(m_backend->duration() * 1000);
     if (!m_backend->currentArtist().isEmpty())
         data["xesam:artist"] = QStringList{m_backend->currentArtist()};
+    if (!m_backend->artUrl().isEmpty())
+        data["mpris:artUrl"] = m_backend->artUrl();
     if (!m_backend->currentAlbum().isEmpty())
         data["xesam:album"] = m_backend->currentAlbum();
     return data;

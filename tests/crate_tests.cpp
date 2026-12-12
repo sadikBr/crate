@@ -2,6 +2,7 @@
 #include <QDBusInterface>
 #include <QDBusMetaType>
 #include <QDir>
+#include <QImage>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -181,6 +182,12 @@ QString makeLibrary(const QString &root) {
                              "Music/Artwork/front.png", "Music/.hidden/secret.mp3", "Music/.dot.mp3",
                              "Music/album a/Song.opus"})
         write(dir.filePath(file), "x");
+    // The pictures are real ones, so the window can show them.
+    for (const char *picture : {"Music/cover.jpg", "Music/Artwork/front.png"}) {
+        QImage image(8, 8, QImage::Format_RGB32);
+        image.fill(Qt::darkCyan);
+        image.save(dir.filePath(picture));
+    }
     return dir.filePath("Music");
 }
 
@@ -251,6 +258,59 @@ private slots:
         QVERIFY(QFile::link(root, root + "/Album B/loop"));
         const LibraryTree tree = Library::scan(root);
         QCOMPARE(tree[0].total, 6);
+    }
+
+    void artIsFoundBesideTheMusic() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        auto picture = [&](const QString &path) {
+            QImage image(4, 4, QImage::Format_RGB32);
+            image.fill(Qt::red);
+            return image.save(root + "/" + path);
+        };
+        // The library's own cover.jpg, chosen over any other image.
+        QVERIFY(picture("back.png"));
+        QCOMPARE(QFileInfo(Library::folderArt(root)).fileName(), QString("cover.jpg"));
+        // No picture at all: none.
+        QVERIFY(Library::folderArt(root + "/album a").isEmpty());
+        // A picture in an Artwork folder counts, and a preferred name beats
+        // one that merely sorts first.
+        QVERIFY(QDir(root).mkpath("Album B/Scans"));
+        QVERIFY(picture("Album B/Scans/back.jpg"));
+        QVERIFY(picture("Album B/Scans/Front.jpg"));
+        QCOMPARE(QFileInfo(Library::folderArt(root + "/Album B")).fileName(), QString("Front.jpg"));
+        // A disc folder takes its album's cover, but never one from outside
+        // the library.
+        QCOMPARE(QFileInfo(Library::trackArt(root + "/Album B/Disc 2/1 Deep.mp3", root)).fileName(), QString("Front.jpg"));
+        QVERIFY(Library::trackArt(root + "/album a/Song.opus", root + "/album a").isEmpty());
+        QVERIFY(picture("Album B/Disc 2/folder.png"));
+        QCOMPARE(QFileInfo(Library::trackArt(root + "/Album B/Disc 2/1 Deep.mp3", root)).fileName(), QString("folder.png"));
+
+        // A library with none of its own shows its first sub-library's.
+        const LibraryTree tree = Library::scan(root);
+        QCOMPARE(QFileInfo(Library::libraryArt(tree, 1)).fileName(), QString());
+        QFile::remove(root + "/cover.jpg");
+        QFile::remove(root + "/back.png");
+        // The root has no cover beside its music, but one in Artwork.
+        QCOMPARE(QFileInfo(Library::libraryArt(tree, 0)).fileName(), QString("front.png"));
+        QFile::remove(root + "/Artwork/front.png");
+        QCOMPARE(QFileInfo(Library::libraryArt(tree, 0)).fileName(), QString("Front.jpg"));
+    }
+
+    void backendShowsTheArt() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        QCOMPARE(backend.selectedArtUrl(), QUrl::fromLocalFile(root + "/cover.jpg").toString());
+        QVERIFY(backend.artUrl().isEmpty());
+        backend.playTrack(0);
+        QCOMPARE(backend.artUrl(), QUrl::fromLocalFile(root + "/cover.jpg").toString());
+        backend.selectLibrary(1);
+        QVERIFY(backend.selectedArtUrl().isEmpty());
+        backend.playTrack(0);
+        QVERIFY(backend.artUrl().isEmpty());
     }
 
     void libraryModelFolds() {
@@ -350,7 +410,7 @@ private slots:
         const QString root = makeLibrary(dir.path());
         const QString settings = dir.filePath("crate.conf");
         {
-            Backend backend({settings, nullptr, false});
+            Backend backend({settings, nullptr, false, dir.filePath("art")});
             QVERIFY(backend.libraryPath().isEmpty());
             backend.openLibrary(root);
             QTRY_VERIFY(!backend.scanning());
@@ -367,7 +427,7 @@ private slots:
             backend.setShuffle(true);
             backend.cycleRepeat();
         }
-        Backend again({settings, nullptr, false});
+        Backend again({settings, nullptr, false, dir.filePath("art")});
         QCOMPARE(again.libraryPath(), root);
         QCOMPARE(again.volume(), 0.4);
         QVERIFY(again.shuffle());
@@ -378,7 +438,7 @@ private slots:
 
     void backendKeepsTheSelectionWhileFolding() {
         QTemporaryDir dir;
-        Backend backend({dir.filePath("crate.conf"), nullptr, false});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
         backend.expandLibrary(2);
@@ -393,7 +453,7 @@ private slots:
     void backendPlaysThroughTheLibrary() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
         backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
         backend.selectLibrary(2);
@@ -431,7 +491,7 @@ private slots:
 
     void backendPlaysOnlyWhatTheSearchShows() {
         QTemporaryDir dir;
-        Backend backend({dir.filePath("crate.conf"), nullptr, false});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
         backend.setFilter("flac");
@@ -446,7 +506,7 @@ private slots:
     void backendSeesNewMusicArrive() {
         QTemporaryDir dir;
         const QString root = makeLibrary(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
         backend.openLibrary(root);
         QTRY_VERIFY(!backend.scanning());
         backend.selectLibrary(2);
@@ -463,13 +523,13 @@ private slots:
     void mprisControlsThePlayer() {
         // The media keys and the shell reach the player through MPRIS.
         QTemporaryDir dir;
-        Backend backend({dir.filePath("crate.conf"), nullptr, false});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
         Mpris mpris(&backend);
-        const QString service = QDBusConnection::sessionBus().interface()->registeredServiceNames().value().filter(
-            "org.mpris.MediaPlayer2.crate").value(0);
-        QVERIFY2(!service.isEmpty(), "not on the session bus");
+        // Its own name, never another Crate's that may be running beside it.
+        const QString service = mpris.serviceName();
+        QVERIFY2(QDBusConnection::sessionBus().interface()->isServiceRegistered(service), "not on the session bus");
 
         QDBusInterface player(service, "/org/mpris/MediaPlayer2", "org.mpris.MediaPlayer2.Player");
         QVERIFY(player.isValid());
@@ -492,7 +552,7 @@ private slots:
     void backendSaysWhatIsWrong() {
         QTemporaryDir dir;
         FakePicker picker;
-        Backend backend({dir.filePath("crate.conf"), &picker, false});
+        Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art")});
         backend.openLibrary(dir.filePath("gone"));
         QCOMPARE(backend.problem(), QString("missing-library"));
         QCOMPARE(backend.problemDetail(), dir.filePath("gone"));
@@ -701,7 +761,7 @@ private slots:
         Translator translator(dir.path() + "/language");
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
-        Backend backend({dir.filePath("crate.conf"), nullptr, false});
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art")});
         backend.openLibrary(makeLibrary(dir.path()));
         QTRY_VERIFY(!backend.scanning());
 
@@ -809,7 +869,7 @@ private slots:
         QCoreApplication::installTranslator(&translator);
         Theme theme(dir.path());
         FakePicker picker;
-        Backend backend({dir.filePath("crate.conf"), &picker, false});
+        Backend backend({dir.filePath("crate.conf"), &picker, false, dir.filePath("art")});
 
         QQmlApplicationEngine engine;
         QStringList warnings;
