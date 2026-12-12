@@ -58,7 +58,7 @@ class LibraryModel : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
 
 public:
-    enum Role { NameRole = Qt::UserRole + 1, DepthRole, CountRole, HasChildrenRole, ExpandedRole, PathRole };
+    enum Role { NameRole = Qt::UserRole + 1, DepthRole, CountRole, HasChildrenRole, ExpandedRole, PathRole, ArtRole };
 
     explicit LibraryModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
 
@@ -97,6 +97,8 @@ private:
 
     LibraryTree m_tree;
     QList<bool> m_expanded;
+    // Each library's picture, looked for the first time its row shows.
+    mutable QHash<int, QString> m_art;
     QList<int> m_rows;
 };
 

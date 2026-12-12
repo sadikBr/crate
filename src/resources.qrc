@@ -8,6 +8,7 @@
         <file alias="Glyph.qml">Glyph.qml</file>
         <file alias="BlurredArt.qml">BlurredArt.qml</file>
         <file alias="Transport.qml">Transport.qml</file>
+        <file alias="LibraryThumb.qml">LibraryThumb.qml</file>
         <file alias="crate.svg">../share/crate.svg</file>
         <file alias="icons/chevron.svg">icons/chevron.svg</file>
         <file alias="icons/close.svg">icons/close.svg</file>

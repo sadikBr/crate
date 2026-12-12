@@ -1,5 +1,7 @@
 #include "library.h"
 
+#include <QUrl>
+
 #include "trackinfo.h"
 
 #include <QCollator>
@@ -195,18 +197,28 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const {
         return bool(m_expanded[node]);
     case PathRole:
         return n.path;
+    case ArtRole: {
+        auto it = m_art.constFind(node);
+        if (it == m_art.cend()) {
+            const QString art = Library::libraryArt(m_tree, node);
+            it = m_art.insert(node, art.isEmpty() ? QString() : QUrl::fromLocalFile(art).toString());
+        }
+        return *it;
+    }
     }
     return {};
 }
 
 QHash<int, QByteArray> LibraryModel::roleNames() const {
     return {{NameRole, "name"},           {DepthRole, "depth"},       {CountRole, "trackCount"},
-            {HasChildrenRole, "hasChildren"}, {ExpandedRole, "expanded"}, {PathRole, "path"}};
+            {HasChildrenRole, "hasChildren"}, {ExpandedRole, "expanded"}, {PathRole, "path"},
+            {ArtRole, "art"}};
 }
 
 void LibraryModel::setTree(const LibraryTree &tree, const QSet<QString> &expanded) {
     beginResetModel();
     m_tree = tree;
+    m_art.clear();
     m_expanded = QList<bool>(tree.size(), false);
     for (int i = 0; i < tree.size(); ++i)
         m_expanded[i] = i == 0 || expanded.contains(tree[i].path);

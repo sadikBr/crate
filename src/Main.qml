@@ -380,47 +380,88 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
                             clip: true
-                            spacing: 2
+                            spacing: 0
                             model: backend.libraries
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar {}
 
+                            // How far each level of the tree steps in, and
+                            // the space its fold arrow takes.
+                            readonly property int step: win.px(16)
+                            readonly property int arrow: win.px(18)
+
                             function currentItemAt(row) { return itemAtIndex(row) }
 
+                            // The root reads as the library's own heading: its
+                            // picture, name and size. The libraries inside it
+                            // follow as a tree, with a faint line down each
+                            // level that's open.
                             delegate: Item {
                                 id: libraryRow
                                 required property int index
                                 required property string name
                                 required property string path
+                                required property string art
                                 required property int depth
                                 required property int trackCount
                                 required property bool hasChildren
                                 required property bool expanded
+                                readonly property bool root: depth === 0
                                 readonly property bool current: index === backend.selectedLibrary
                                 readonly property bool focused: current && win.pane === 0
+                                readonly property int indent: root ? 0 : 6 + (depth - 1) * libraryList.step
 
                                 width: ListView.view.width
-                                height: win.libraryHeight
+                                height: root ? win.px(64) + 8 : win.px(38)
+
+                                Repeater {
+                                    model: Math.max(0, libraryRow.depth - 1)
+                                    Rectangle {
+                                        required property int index
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 6 + index * libraryList.step + libraryList.arrow / 2
+                                        width: 1
+                                        height: libraryRow.height
+                                        color: Qt.alpha(theme.foreground, 0.1)
+                                    }
+                                }
 
                                 Rectangle {
+                                    id: rowBackground
                                     anchors.fill: parent
+                                    anchors.topMargin: 1
+                                    anchors.bottomMargin: libraryRow.root ? 9 : 1
+                                    anchors.leftMargin: libraryRow.root ? 0 : libraryRow.indent + libraryList.arrow - 2
                                     radius: win.small
-                                    color: libraryRow.current ? (libraryRow.focused ? win.selection : Qt.alpha(win.selection, 0.55))
+                                    color: libraryRow.current ? (libraryRow.focused ? win.selection : Qt.alpha(win.selection, 0.6))
                                          : libraryHover.containsMouse ? win.hover : "transparent"
                                     Behavior on color { ColorAnimation { duration: 120 } }
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 3
+                                        height: libraryRow.focused ? parent.height - 12 : 0
+                                        radius: 1.5
+                                        color: theme.accent
+                                        Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                    }
                                 }
+                                // The heading's rule, under the root.
                                 Rectangle {
+                                    visible: libraryRow.root
+                                    anchors.bottom: parent.bottom
+                                    anchors.bottomMargin: 4
                                     anchors.left: parent.left
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 3
-                                    height: libraryRow.focused ? parent.height - 14 : 0
-                                    radius: 1.5
-                                    color: theme.accent
-                                    Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 6
+                                    anchors.rightMargin: 6
+                                    height: 1
+                                    color: win.divider
                                 }
                                 MouseArea {
                                     id: libraryHover
-                                    anchors.fill: parent
+                                    anchors.fill: rowBackground
                                     hoverEnabled: true
                                     acceptedButtons: Qt.LeftButton | Qt.RightButton
                                     onClicked: mouse => {
@@ -434,47 +475,106 @@ ApplicationWindow {
                                             backend.toggleLibrary(libraryRow.index)
                                     }
                                 }
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 4 + libraryRow.depth * 14
-                                    anchors.rightMargin: 8
-                                    spacing: 2
 
-                                    IconButton {
-                                        Layout.preferredWidth: 26
-                                        Layout.preferredHeight: 26
-                                        padding: 0
-                                        glyph: "chevron"
-                                        size: 16
-                                        opacity: libraryRow.hasChildren ? 1 : 0
-                                        enabled: libraryRow.hasChildren
-                                        icon.color: win.secondary
-                                        rotation: libraryRow.expanded ? 90 : (win.rightToLeft ? 180 : 0)
-                                        Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
-                                        onClicked: backend.toggleLibrary(libraryRow.index)
+                                // A library inside the root.
+                                RowLayout {
+                                    visible: !libraryRow.root
+                                    anchors.fill: parent
+                                    anchors.leftMargin: libraryRow.indent
+                                    anchors.rightMargin: 10
+                                    spacing: 0
+
+                                    Item {
+                                        Layout.preferredWidth: libraryList.arrow
+                                        Layout.fillHeight: true
+                                        Glyph {
+                                            anchors.centerIn: parent
+                                            visible: libraryRow.hasChildren
+                                            glyph: "chevron"
+                                            size: win.px(14)
+                                            color: win.secondary
+                                            rotation: libraryRow.expanded ? 90 : (win.rightToLeft ? 180 : 0)
+                                            Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: libraryRow.hasChildren
+                                            onClicked: backend.toggleLibrary(libraryRow.index)
+                                        }
+                                    }
+                                    LibraryThumb {
+                                        Layout.leftMargin: 6
+                                        Layout.preferredWidth: win.px(26)
+                                        Layout.preferredHeight: win.px(26)
+                                        name: libraryRow.name
+                                        source: libraryRow.art
+                                        radius: win.small
+                                        pixelSize: win.px(10)
                                     }
                                     Label {
                                         Layout.fillWidth: true
+                                        Layout.leftMargin: 10
                                         horizontalAlignment: Text.AlignLeft
                                         text: libraryRow.name
                                         elide: Text.ElideRight
-                                        font.bold: libraryRow.index === 0 || libraryRow.current
+                                        font.weight: libraryRow.current ? Font.DemiBold : Font.Normal
                                         color: libraryRow.current ? (theme.colors.bright_foreground || theme.foreground) : theme.foreground
                                     }
-                                    // The count, in a pill that takes the accent when selected.
-                                    Rectangle {
-                                        Layout.preferredWidth: Math.max(24, countLabel.implicitWidth + 12)
-                                        Layout.preferredHeight: countLabel.implicitHeight + 6
-                                        radius: Math.min(10, theme.radius)
-                                        color: libraryRow.current ? Qt.alpha(theme.accent, 0.22) : Qt.alpha(theme.foreground, 0.06)
+                                    Label {
+                                        Layout.leftMargin: 8
+                                        text: win.count(libraryRow.trackCount)
+                                        color: libraryRow.current ? theme.accent : win.secondary
+                                        font.pixelSize: win.px(11)
+                                        font.features: { "tnum": 1 }
+                                    }
+                                }
+
+                                // The root, as the heading.
+                                RowLayout {
+                                    visible: libraryRow.root
+                                    anchors.fill: rowBackground
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 4
+                                    spacing: 12
+
+                                    LibraryThumb {
+                                        Layout.preferredWidth: win.px(44)
+                                        Layout.preferredHeight: win.px(44)
+                                        name: libraryRow.name
+                                        source: libraryRow.art
+                                        radius: win.small
+                                        pixelSize: win.px(16)
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 1
                                         Label {
-                                            id: countLabel
-                                            anchors.centerIn: parent
-                                            text: win.count(libraryRow.trackCount)
-                                            color: libraryRow.current ? theme.accent : win.secondary
-                                            font.pixelSize: win.px(11)
-                                            font.bold: libraryRow.current
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignLeft
+                                            text: libraryRow.name
+                                            elide: Text.ElideRight
+                                            font.pixelSize: win.px(15)
+                                            font.weight: Font.Bold
+                                            color: theme.colors.bright_foreground || theme.foreground
                                         }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            horizontalAlignment: Text.AlignLeft
+                                            text: qsTr("%Ln tracks", "", libraryRow.trackCount)
+                                            elide: Text.ElideRight
+                                            font.pixelSize: win.px(12)
+                                            color: libraryRow.current ? theme.accent : win.secondary
+                                        }
+                                    }
+                                    IconButton {
+                                        visible: libraryRow.hasChildren
+                                        glyph: "chevron"
+                                        size: 16
+                                        icon.color: win.secondary
+                                        rotation: libraryRow.expanded ? 90 : (win.rightToLeft ? 180 : 0)
+                                        Behavior on rotation { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                                        tip: libraryRow.expanded ? qsTr("Fold the libraries away") : qsTr("Show the libraries inside")
+                                        onClicked: backend.toggleLibrary(libraryRow.index)
                                     }
                                 }
                             }
@@ -564,14 +664,17 @@ ApplicationWindow {
                                 anchors.bottomMargin: 18
                                 spacing: 24
 
-                                CoverArt {
+                                // The same picture, or initials, as the library has in the tree.
+                                LibraryThumb {
                                     objectName: "libraryArt"
                                     Layout.preferredWidth: win.px(172)
                                     Layout.preferredHeight: win.px(172)
                                     Layout.alignment: Qt.AlignBottom
                                     visible: backend.filter === ""
+                                    name: backend.selectedName
                                     source: backend.selectedArtUrl
                                     radius: theme.radius
+                                    pixelSize: win.px(60)
                                     layer.enabled: true
                                     layer.effect: MultiEffect {
                                         shadowEnabled: true
