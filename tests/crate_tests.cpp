@@ -1461,8 +1461,20 @@ private slots:
         QVERIFY(!cinema->isVisible());
         QTest::keyClick(window, Qt::Key_F11);
         QTRY_VERIFY(cinema->isVisible());
-        QCOMPARE(item(cinema, "cinemaTitle")->property("text").toString(), backend.currentTitle());
+        // A leading track number stands apart from the title.
+        QCOMPARE(backend.currentTitle(), QString("1 One"));
+        QCOMPARE(item(cinema, "cinemaTitle")->property("text").toString(), QString("One"));
+        QCOMPARE(item(cinema, "cinemaNumber")->property("text").toString(), QString("1"));
         QTRY_VERIFY(!item(window->contentItem(), "nowPlayingBar")->isVisible());
+        // U shows what plays next; Escape closes that first.
+        auto *queuePanel = item(cinema, "cinemaQueue");
+        QVERIFY(!cinema->property("queueOpen").toBool());
+        QTest::keyClick(window, Qt::Key_U);
+        QVERIFY(cinema->property("queueOpen").toBool());
+        QTRY_VERIFY(queuePanel->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!cinema->property("queueOpen").toBool());
+        QVERIFY(cinema->isVisible());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!cinema->isVisible());
         QVERIFY(item(window->contentItem(), "nowPlayingBar")->isVisible());

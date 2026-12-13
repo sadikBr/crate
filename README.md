@@ -20,7 +20,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 - Repeat a passage (B): press B where it starts and again where it ends, and it plays over and over, marked on the seek bar, until B lets it go. Shift+R sets how many times a passage, or a track on repeat, plays before moving on: no end, 2, 3, 5, 7 or 10.
 - A sleep timer (T): 15, 30, 45 or 60 minutes, fading the music out, or the end of the current track.
 - A mini player (Ctrl+M): just the cover, the track and the controls, in a small window.
-- Full screen (F11, or the button in the bar): only what's playing, like a film's title card between black bars. The cover floats large and leans after the pointer, spread dark and soft behind everything, and the view takes its color from it. The name is set big beside it, with the progress, the controls, the time, and what plays next. While the music plays and the pointer rests, the controls and the pointer fade, leaving a line of progress. ↑ / ↓ turn the volume, and Escape (or a double-click) goes back.
+- Full screen (F11, or the button in the bar): only what's playing, like a film's title card between black bars. The cover floats large and leans after the pointer, spread dark and soft behind everything, and the view takes its color from it. The name is set big beside it, with the progress, the controls, the time, and what plays next. A name that mixes a number, English and Arabic is set apart: the number small, the English large, the Arabic on its own line, and the same for the artist. U opens Up Next along the right, where a click plays any track. While the music plays and the pointer rests, the controls and the pointer fade, leaving a line of progress. ↑ / ↓ turn the volume, and Escape (or a double-click) goes back.
 - Shows album art: a `cover`, `folder` or `front` picture beside the tracks (or in an `Artwork`, `Scans` or `Covers` folder), shared with an album's disc folders, or the picture inside the file.
 - Natural order, so `2 Song` comes before `10 Song`. Hidden files are skipped, and folders with no audio anywhere below them (artwork, scans) stay out of the tree.
 - Watches the library, so music copied in appears without a rescan, and joins the queue in its place when the queue was started from that library.
@@ -64,6 +64,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 | M | Mute |
 | Ctrl+M | Mini player |
 | F11 | Full screen: only what's playing (Escape leaves it) |
+| U | In full screen, show or hide Up Next |
 | O | Choose the library folder |
 | F5 | Look for new music |
 | ? or F1 | Show the shortcuts |

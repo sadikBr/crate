@@ -305,6 +305,7 @@ ApplicationWindow {
         if (!cinema)
             return
         cinema = false
+        cinemaView.queueOpen = false
         if (visibility !== windowedVisibility)
             visibility = windowedVisibility
     }
@@ -376,6 +377,7 @@ ApplicationWindow {
     Shortcut { sequence: "F11"; onActivated: win.cinema ? win.closeCinema() : win.openCinema() }
     // In full screen, up and down turn the volume.
     Shortcut { sequence: "Up"; enabled: win.cinema; onActivated: backend.changeVolume(0.05) }
+    Shortcut { sequence: "U"; enabled: !win.typing && win.cinema; onActivated: cinemaView.queueOpen = !cinemaView.queueOpen }
     Shortcut { sequence: "Down"; enabled: win.cinema; onActivated: backend.changeVolume(-0.05) }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: backend.chooseLibrary() }
     Shortcut { sequence: "F5"; onActivated: backend.rescan() }
@@ -397,7 +399,8 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Find]; enabled: win.browsing; onActivated: win.openSearch() }
     Shortcut {
         sequence: "Escape"; enabled: !win.typing
-        onActivated: win.cinema ? win.closeCinema() : backend.filter !== "" ? win.closeSearch() : backend.clearProblem()
+        onActivated: win.cinema ? (cinemaView.queueOpen ? cinemaView.queueOpen = false : win.closeCinema())
+                   : backend.filter !== "" ? win.closeSearch() : backend.clearProblem()
     }
 
     // The cursor lands on the playing track when a library shows it, and on
@@ -1889,6 +1892,9 @@ ApplicationWindow {
             sleepTip: win.sleepTip()
             sleepLabel: backend.sleepMinutes < 0 ? qsTr("End of track") : win.timeOfDay(backend.sleepEndsAt)
             gainTip: win.gainTip()
+            speedText: win.speedText(backend.speed)
+            speedTip: win.speedTip()
+            loopTip: win.loopTip()
             onCloseRequested: win.closeCinema()
         }
 

@@ -19,6 +19,9 @@ Rectangle {
     property string sleepTip
     property string sleepLabel
     property string gainTip
+    property string speedText
+    property string speedTip
+    property string loopTip
     signal closeRequested()
 
     property bool idle: false
@@ -30,21 +33,65 @@ Rectangle {
     property real leanX: 0
     property real leanY: 0
 
-    readonly property bool wide: width > height * 1.2
+    // Up Next, along the right, opened with U; the picture makes room.
+    property bool queueOpen: false
+    readonly property real panelWidth: Math.min(big(400), width * 0.4)
+    // The width the cover and the name share.
+    property real stageWidth: width - (queueOpen ? panelWidth : 0)
+    Behavior on stageWidth { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+
+    readonly property bool wide: stageWidth > height * 1.2
     readonly property real zoom: Math.max(1, Math.min(1.7, height / 900))
     readonly property real bars: Math.max(px(56), Math.round(height * 0.075))
-    readonly property real margin: Math.round(width * (wide ? 0.07 : 0.08))
+    readonly property real margin: Math.round(stageWidth * (wide ? 0.07 : 0.08))
     // The picture between the bars.
     readonly property real pictureHeight: height - bars * 2
-    readonly property real coverSize: wide ? Math.min(pictureHeight * 0.74, width * 0.36)
-                                           : Math.max(px(120), Math.min(width - margin * 2, big(520),
+    readonly property real coverSize: wide ? Math.min(pictureHeight * 0.74, stageWidth * 0.36)
+                                           : Math.max(px(120), Math.min(stageWidth - margin * 2, big(520),
                                                  pictureHeight * 0.88 - gap - credits.implicitHeight))
     // Between the cover and the name, one above the other.
     readonly property real gap: big(36)
     // The cover and the name together, centered in the picture.
     readonly property real stackTop: bars + Math.max(big(16), (pictureHeight - coverSize - gap - credits.implicitHeight) / 2)
-    readonly property real textWidth: wide ? width - margin * 2 - coverSize - width * 0.06
-                                           : Math.min(width - margin * 2, big(620))
+    readonly property real textWidth: wide ? stageWidth - margin * 2 - coverSize - stageWidth * 0.06
+                                           : Math.min(stageWidth - margin * 2, big(620))
+
+    // A name in parts: "002 - Al-Baqarah (The Cow) سورة البقرة" is number
+    // 002, Al-Baqarah (The Cow), and سورة البقرة; "Bader Alturki - القارئ
+    // بدر التركي" is a name in two scripts. A name in one script is one part.
+    function parts(text, numbered) {
+        let rest = (text || "").trim()
+        let number = ""
+        if (numbered) {
+            const found = rest.match(/^(\d{1,4})(?:\s*[-–—.:_)]\s*|\s+)(.+)$/)
+            if (found) {
+                number = found[1]
+                rest = found[2]
+            }
+        }
+        const rightToLeft = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/
+        const latin = /[A-Za-z\u00C0-\u024F]/
+        const trim = s => s.replace(/^[\s\-–—|·:,/]+|[\s\-–—|·:,/]+$/g, "")
+        const at = rest.search(rightToLeft)
+        let first = rest, second = ""
+        if (at > 0 && latin.test(rest.slice(0, at))) {
+            first = trim(rest.slice(0, at))
+            second = trim(rest.slice(at))
+        } else if (at === 0) {
+            const back = rest.search(latin)
+            if (back > 0) {
+                first = trim(rest.slice(0, back))
+                second = trim(rest.slice(back))
+            }
+        }
+        return { number: number, first: first, second: second }
+    }
+    readonly property var titleParts: parts(backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing"), true)
+    readonly property var artistParts: parts(backend.currentArtist, false)
+    readonly property var albumParts: parts(backend.currentAlbum, false)
+    function joined(part) {
+        return part.second !== "" ? part.first + "   ·   " + part.second : part.first
+    }
 
     // The cover's most vivid color, made bright enough to read on the dark;
     // the theme's accent when there's no cover or it has no color.
@@ -133,7 +180,7 @@ Rectangle {
     Timer {
         id: rest
         interval: 3000
-        running: cinema.shown && backend.playing && !cinema.idle
+        running: cinema.shown && backend.playing && !cinema.idle && !cinema.queueOpen
         onTriggered: cinema.idle = true
     }
     Connections {
@@ -412,7 +459,7 @@ Rectangle {
         id: coverBox
         width: cinema.coverSize
         height: cinema.coverSize
-        x: cinema.wide ? cinema.width - cinema.margin - width : (cinema.width - width) / 2
+        x: cinema.wide ? cinema.stageWidth - cinema.margin - width : (cinema.stageWidth - width) / 2
         y: cinema.wide ? cinema.bars + (cinema.pictureHeight - height) / 2 : cinema.stackTop
         opacity: cinema.stage(cinema.reveal, 0.15, 0.6)
         antialiasing: true
@@ -512,7 +559,7 @@ Rectangle {
     ColumnLayout {
         id: credits
         width: cinema.textWidth
-        x: cinema.wide ? cinema.margin : (cinema.width - width) / 2
+        x: cinema.wide ? cinema.margin : (cinema.stageWidth - width) / 2
         y: cinema.wide ? cinema.bars + (cinema.pictureHeight - height) / 2
                        : cinema.stackTop + cinema.coverSize + cinema.gap
         spacing: 0
@@ -541,6 +588,27 @@ Rectangle {
                 x: cinema.wide ? 0 : (parent.width - width) / 2
                 spacing: cinema.big(10)
 
+                // The track's number, taken off the front of its name.
+                Rectangle {
+                    visible: cinema.titleParts.number !== ""
+                    Layout.preferredWidth: number.implicitWidth + cinema.big(12)
+                    Layout.preferredHeight: number.implicitHeight + cinema.big(4)
+                    Layout.rightMargin: cinema.big(4)
+                    radius: Math.min(height / 2, theme.radius > 0 ? 6 : 0)
+                    color: "transparent"
+                    border.color: Qt.alpha(cinema.tint, 0.7)
+                    Label {
+                        id: number
+                        objectName: "cinemaNumber"
+                        anchors.centerIn: parent
+                        text: cinema.titleParts.number
+                        color: cinema.tint
+                        font.pixelSize: cinema.big(12)
+                        font.weight: Font.DemiBold
+                        font.letterSpacing: cinema.big(1)
+                        font.features: { "tnum": 1 }
+                    }
+                }
                 PlayingBars {
                     Layout.preferredWidth: 15
                     Layout.preferredHeight: 12
@@ -568,14 +636,14 @@ Rectangle {
             arrives: true
             Layout.fillWidth: true
             Layout.topMargin: cinema.big(18)
-            implicitHeight: title.implicitHeight
+            implicitHeight: title.implicitHeight + (subtitle.visible ? subtitle.implicitHeight + cinema.big(8) : 0)
 
             Label {
                 id: title
                 objectName: "cinemaTitle"
                 width: parent.width
                 horizontalAlignment: credits.align
-                text: backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing")
+                text: cinema.titleParts.first
                 color: cinema.ink
                 // Long names step down a size rather than run to three lines.
                 readonly property int size: cinema.big(cinema.wide ? (text.length > 34 ? 56 : 76) : (text.length > 28 ? 40 : 54))
@@ -585,6 +653,20 @@ Rectangle {
                 lineHeight: 1.02
                 wrapMode: Text.WordWrap
                 maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+            // The name in its other script, on a line of its own.
+            Label {
+                id: subtitle
+                objectName: "cinemaSubtitle"
+                y: title.height + cinema.big(8)
+                width: parent.width
+                visible: text !== ""
+                horizontalAlignment: credits.align
+                text: cinema.titleParts.second
+                color: Qt.alpha(cinema.ink, 0.86)
+                font.pixelSize: Math.round(title.size * 0.6)
+                font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
         }
@@ -601,7 +683,7 @@ Rectangle {
                 id: byline
                 width: parent.width
                 horizontalAlignment: credits.align
-                text: backend.currentArtist
+                text: cinema.joined(cinema.artistParts)
                 color: Qt.alpha(cinema.ink, 0.9)
                 font.pixelSize: cinema.big(24)
                 font.weight: Font.Medium
@@ -620,7 +702,7 @@ Rectangle {
                 id: album
                 width: parent.width
                 horizontalAlignment: credits.align
-                text: backend.currentAlbum
+                text: cinema.joined(cinema.albumParts)
                 color: cinema.dim
                 font.pixelSize: cinema.big(17)
                 elide: Text.ElideRight
@@ -675,6 +757,28 @@ Rectangle {
                             height: parent.height
                             radius: height / 2
                             color: cinema.tint
+                        }
+                        // A passage repeating, with a tick at each end.
+                        Rectangle {
+                            visible: backend.loopStart >= 0 && backend.loopEnd >= 0
+                            x: backend.loopStart / seek.to * parent.width
+                            width: Math.max(2, (backend.loopEnd - backend.loopStart) / seek.to * parent.width)
+                            height: parent.height
+                            radius: height / 2
+                            color: Qt.alpha(cinema.ink, 0.45)
+                        }
+                        Repeater {
+                            model: [backend.loopStart, backend.loopEnd]
+                            delegate: Rectangle {
+                                required property real modelData
+                                visible: modelData >= 0
+                                x: modelData / seek.to * parent.width - 1
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 2
+                                height: cinema.big(14)
+                                radius: 1
+                                color: cinema.ink
+                            }
                         }
                     }
                     handle: Rectangle {
@@ -795,6 +899,150 @@ Rectangle {
         }
     }
 
+    // Up Next, along the right between the bars: the queue from the
+    // playing track on; a click plays one.
+    Rectangle {
+        id: panel
+        objectName: "cinemaQueue"
+        x: cinema.width - (cinema.queueOpen ? width : 0)
+        y: cinema.bars
+        width: cinema.panelWidth
+        height: cinema.pictureHeight
+        visible: x < cinema.width
+        color: Qt.rgba(0, 0, 0, 0.55)
+        Behavior on x { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
+
+        Rectangle {
+            width: 1
+            height: parent.height
+            color: Qt.alpha(cinema.ink, 0.1)
+        }
+        // Clicks and the wheel stay in the panel.
+        MouseArea {
+            anchors.fill: parent
+            onWheel: wheel => wheel.accepted = false
+        }
+
+        ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: cinema.px(18)
+            anchors.leftMargin: cinema.px(22)
+            spacing: cinema.px(10)
+
+            RowLayout {
+                Layout.fillWidth: true
+                Label {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignLeft
+                    text: qsTr("Up Next")
+                    color: cinema.ink
+                    font.pixelSize: cinema.px(18)
+                    font.weight: Font.Bold
+                }
+                Label {
+                    text: backend.upNext.count > 1 ? cinema.count(backend.upNext.count - 1) : ""
+                    color: cinema.dim
+                    font.pixelSize: cinema.px(13)
+                }
+                Chrome {
+                    glyph: "close"
+                    size: 16
+                    tip: qsTr("Close Up Next (U)")
+                    onClicked: cinema.queueOpen = false
+                }
+            }
+
+            ListView {
+                id: upcoming
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 2
+                model: cinema.queueOpen || panel.visible ? backend.upNext : null
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+
+                delegate: Item {
+                    id: row
+                    required property int index
+                    required property string title
+                    required property string subtitle
+                    required property real duration
+                    required property bool current
+                    width: ListView.view.width
+                    height: cinema.px(50)
+
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: Math.min(theme.radius, 8)
+                        color: row.current ? Qt.alpha(cinema.tint, 0.18)
+                             : rowHover.containsMouse ? Qt.alpha(cinema.ink, 0.07) : "transparent"
+                    }
+                    MouseArea {
+                        id: rowHover
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: row.current ? Qt.ArrowCursor : Qt.PointingHandCursor
+                        onClicked: if (!row.current) backend.playFromQueue(row.index)
+                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: cinema.px(10)
+                        anchors.rightMargin: cinema.px(10)
+                        spacing: cinema.px(10)
+
+                        Item {
+                            Layout.preferredWidth: cinema.px(22)
+                            Layout.preferredHeight: cinema.px(14)
+                            PlayingBars {
+                                anchors.centerIn: parent
+                                visible: row.current
+                                running: row.current && backend.playing
+                                color: cinema.tint
+                            }
+                            Label {
+                                anchors.centerIn: parent
+                                visible: !row.current
+                                text: cinema.count(row.index)
+                                color: cinema.faint
+                                font.pixelSize: cinema.px(12)
+                                font.features: { "tnum": 1 }
+                            }
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                text: row.title
+                                color: row.current ? cinema.tint : cinema.ink
+                                font.pixelSize: cinema.px(14)
+                                font.weight: row.current ? Font.DemiBold : Font.Normal
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignLeft
+                                visible: text !== ""
+                                text: row.subtitle
+                                color: cinema.dim
+                                font.pixelSize: cinema.px(12)
+                                elide: Text.ElideRight
+                            }
+                        }
+                        Label {
+                            text: row.duration > 0 ? cinema.clock(row.duration) : ""
+                            color: cinema.dim
+                            font.pixelSize: cinema.px(12)
+                            font.features: { "tnum": 1 }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // The black bars, which close in as the view opens.
     Rectangle {
         id: topBar
@@ -894,6 +1142,34 @@ Rectangle {
             icon.color: backend.replayGain !== 0 ? cinema.tint : hovered ? cinema.ink : cinema.dim
             tip: cinema.gainTip
             onClicked: backend.cycleReplayGain()
+        }
+        ToolButton {
+            focusPolicy: Qt.NoFocus
+            text: cinema.speedText
+            font.pixelSize: cinema.px(12)
+            font.bold: backend.speed !== 1
+            font.features: { "tnum": 1 }
+            Material.foreground: backend.speed !== 1 ? cinema.tint : hovered ? cinema.ink : cinema.dim
+            Material.roundedScale: theme.radius
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            ToolTip.text: cinema.speedTip
+            onClicked: backend.cycleSpeed()
+        }
+        Chrome {
+            glyph: "loop"
+            size: 18
+            icon.color: backend.loopStart >= 0 ? cinema.tint : hovered ? cinema.ink : cinema.dim
+            tip: cinema.loopTip
+            onClicked: backend.markLoop()
+        }
+        Chrome {
+            objectName: "cinemaQueueButton"
+            glyph: "queue"
+            size: 19
+            icon.color: cinema.queueOpen ? cinema.tint : hovered ? cinema.ink : cinema.dim
+            tip: qsTr("Up Next (U)")
+            onClicked: cinema.queueOpen = !cinema.queueOpen
         }
         Chrome {
             objectName: "cinemaClose"
