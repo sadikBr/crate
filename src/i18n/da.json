@@ -1,6 +1,7 @@
 {
   "%1 hr %2 min": "%1 t %2 min",
   "%1 min": "%1 min",
+  "%1 of %2": "%1 af %2",
   "%Ln libraries": {
     "one": "%Ln bibliotek",
     "other": "%Ln biblioteker"
@@ -50,8 +51,11 @@
   "Favorite libraries": "Favoritbiblioteker",
   "Favorites": "Favoritter",
   "Fold the libraries away": "Fold bibliotekerne sammen",
+  "Full screen (F11)": "Fuld skærm (F11)",
+  "Full screen: only what's playing": "Fuld skærm: kun det, der spiller",
   "Full window (Ctrl+M)": "Fuldt vindue (Ctrl+M)",
   "It becomes your library, and every folder inside it a sub-library with its own tracks and everything below it.": "Den bliver dit bibliotek, og hver mappe i den et underbibliotek med sine egne numre og alt under det.",
+  "Leave full screen (Esc)": "Forlad fuld skærm (Esc)",
   "Length": "Længde",
   "Leveling each album's volume": "Udjævner lydstyrken pr. album",
   "Leveling each album's volume (G)": "Udjævner lydstyrken pr. album (G)",
@@ -80,6 +84,7 @@
   "Nothing playing": "Intet afspilles",
   "Now playing": "Spiller nu",
   "Open the folder": "Åbn mappen",
+  "Paused": "Sat på pause",
   "Paused by the sleep timer": "Sat på pause af sleep-timeren",
   "Pick a folder of music": "Vælg en mappe med musik",
   "Play": "Afspil",

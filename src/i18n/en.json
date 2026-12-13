@@ -1,6 +1,7 @@
 {
   "%1 hr %2 min": "%1 hr %2 min",
   "%1 min": "%1 min",
+  "%1 of %2": "%1 of %2",
   "%Ln libraries": {
     "one": "%Ln library",
     "other": "%Ln libraries"
@@ -50,8 +51,11 @@
   "Favorite libraries": "Favorite libraries",
   "Favorites": "Favorites",
   "Fold the libraries away": "Fold the libraries away",
+  "Full screen (F11)": "Full screen (F11)",
+  "Full screen: only what's playing": "Full screen: only what's playing",
   "Full window (Ctrl+M)": "Full window (Ctrl+M)",
   "It becomes your library, and every folder inside it a sub-library with its own tracks and everything below it.": "It becomes your library, and every folder inside it a sub-library with its own tracks and everything below it.",
+  "Leave full screen (Esc)": "Leave full screen (Esc)",
   "Length": "Length",
   "Leveling each album's volume": "Leveling each album's volume",
   "Leveling each album's volume (G)": "Leveling each album's volume (G)",
@@ -80,6 +84,7 @@
   "Nothing playing": "Nothing playing",
   "Now playing": "Now playing",
   "Open the folder": "Open the folder",
+  "Paused": "Paused",
   "Paused by the sleep timer": "Paused by the sleep timer",
   "Pick a folder of music": "Pick a folder of music",
   "Play": "Play",

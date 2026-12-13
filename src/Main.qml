@@ -39,6 +39,12 @@ ApplicationWindow {
     // Only the bar, in a small window.
     property bool mini: false
     property size fullSize: Qt.size(1180, 760)
+    // Only what's playing, full screen; and how the window was before.
+    property bool cinema: false
+    property int windowedVisibility: Window.Windowed
+    property bool cinemaFullScreen: false
+    // The library and its lists show, so keys move through them.
+    readonly property bool browsing: !mini && !cinema
     // Single-key shortcuts are off while the search field has the keyboard.
     readonly property bool typing: searchField.activeFocus
     readonly property int trackHeight: px(52)
@@ -227,6 +233,8 @@ ApplicationWindow {
     }
 
     function toggleMini() {
+        if (cinema)
+            closeCinema()
         if (!mini) {
             fullSize = Qt.size(width, height)
             mini = true
@@ -238,6 +246,39 @@ ApplicationWindow {
             width = fullSize.width
             height = fullSize.height
         }
+    }
+
+    function openCinema() {
+        if (cinema)
+            return
+        if (mini)
+            toggleMini()
+        windowedVisibility = visibility === Window.FullScreen ? Window.FullScreen
+                           : visibility === Window.Maximized ? Window.Maximized : Window.Windowed
+        cinemaFullScreen = false
+        // Single keys act on the music again, not the search field.
+        win.contentItem.forceActiveFocus()
+        cinema = true
+        showFullScreen()
+    }
+
+    function closeCinema() {
+        if (!cinema)
+            return
+        cinema = false
+        if (visibility !== windowedVisibility)
+            visibility = windowedVisibility
+    }
+
+    // Leaving full screen some other way, as the compositor's own key does,
+    // leaves the view too.
+    onVisibilityChanged: {
+        if (!cinema)
+            return
+        if (win.visibility === Window.FullScreen)
+            cinemaFullScreen = true
+        else if (cinemaFullScreen && win.visibility !== Window.Minimized && win.visibility !== Window.Hidden)
+            cinema = false
     }
 
     // The actions menu for the row the keyboard is on.
@@ -255,29 +296,29 @@ ApplicationWindow {
     Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
     Shortcut { sequence: "Space"; enabled: !win.typing; onActivated: backend.togglePlay() }
-    Shortcut { sequence: "Return"; enabled: !win.typing && !win.mini; onActivated: win.activate() }
-    Shortcut { sequence: "Enter"; enabled: !win.typing && !win.mini; onActivated: win.activate() }
-    Shortcut { sequence: "Tab"; enabled: !win.typing && !win.mini; onActivated: win.pane = (win.pane + 1) % win.paneCount() }
+    Shortcut { sequence: "Return"; enabled: !win.typing && win.browsing; onActivated: win.activate() }
+    Shortcut { sequence: "Enter"; enabled: !win.typing && win.browsing; onActivated: win.activate() }
+    Shortcut { sequence: "Tab"; enabled: !win.typing && win.browsing; onActivated: win.pane = (win.pane + 1) % win.paneCount() }
     Shortcut {
-        sequence: "Backtab"; enabled: !win.typing && !win.mini
+        sequence: "Backtab"; enabled: !win.typing && win.browsing
         onActivated: win.pane = (win.pane + win.paneCount() - 1) % win.paneCount()
     }
-    Shortcut { sequence: "Up"; enabled: !win.typing && !win.mini; onActivated: win.move(-1) }
-    Shortcut { sequence: "Down"; enabled: !win.typing && !win.mini; onActivated: win.move(1) }
-    Shortcut { sequence: "PgUp"; enabled: !win.typing && !win.mini; onActivated: win.move(-win.page()) }
-    Shortcut { sequence: "PgDown"; enabled: !win.typing && !win.mini; onActivated: win.move(win.page()) }
-    Shortcut { sequence: "Home"; enabled: !win.typing && !win.mini; onActivated: win.move(-1000000) }
-    Shortcut { sequence: "End"; enabled: !win.typing && !win.mini; onActivated: win.move(1000000) }
+    Shortcut { sequence: "Up"; enabled: !win.typing && win.browsing; onActivated: win.move(-1) }
+    Shortcut { sequence: "Down"; enabled: !win.typing && win.browsing; onActivated: win.move(1) }
+    Shortcut { sequence: "PgUp"; enabled: !win.typing && win.browsing; onActivated: win.move(-win.page()) }
+    Shortcut { sequence: "PgDown"; enabled: !win.typing && win.browsing; onActivated: win.move(win.page()) }
+    Shortcut { sequence: "Home"; enabled: !win.typing && win.browsing; onActivated: win.move(-1000000) }
+    Shortcut { sequence: "End"; enabled: !win.typing && win.browsing; onActivated: win.move(1000000) }
     // Left and Right fold the library tree while it has the keyboard, which
     // mirrors in a right-to-left language, and seek otherwise, along the
     // timeline, which doesn't.
     Shortcut {
         sequence: "Left"; enabled: !win.typing
-        onActivated: win.pane === 0 && !win.mini ? (win.rightToLeft ? win.right() : win.left()) : backend.seekBy(-5000)
+        onActivated: win.pane === 0 && win.browsing ? (win.rightToLeft ? win.right() : win.left()) : backend.seekBy(-5000)
     }
     Shortcut {
         sequence: "Right"; enabled: !win.typing
-        onActivated: win.pane === 0 && !win.mini ? (win.rightToLeft ? win.left() : win.right()) : backend.seekBy(5000)
+        onActivated: win.pane === 0 && win.browsing ? (win.rightToLeft ? win.left() : win.right()) : backend.seekBy(5000)
     }
     Shortcut { sequence: "Shift+Left"; enabled: !win.typing; onActivated: backend.seekBy(-30000) }
     Shortcut { sequence: "Shift+Right"; enabled: !win.typing; onActivated: backend.seekBy(30000) }
@@ -289,27 +330,31 @@ ApplicationWindow {
     Shortcut { sequence: "-"; enabled: !win.typing; onActivated: backend.changeVolume(-0.05) }
     Shortcut { sequence: "M"; enabled: !win.typing; onActivated: backend.muted = !backend.muted }
     Shortcut { sequence: "Ctrl+M"; onActivated: win.toggleMini() }
+    Shortcut { sequence: "F11"; onActivated: win.cinema ? win.closeCinema() : win.openCinema() }
+    // In full screen, up and down turn the volume.
+    Shortcut { sequence: "Up"; enabled: win.cinema; onActivated: backend.changeVolume(0.05) }
+    Shortcut { sequence: "Down"; enabled: win.cinema; onActivated: backend.changeVolume(-0.05) }
     Shortcut { sequence: "O"; enabled: !win.typing; onActivated: backend.chooseLibrary() }
     Shortcut { sequence: "F5"; onActivated: backend.rescan() }
-    Shortcut { sequence: "L"; enabled: !win.typing; onActivated: { if (win.mini) win.toggleMini(); win.pane = 1; backend.revealCurrent() } }
-    Shortcut { sequence: "U"; enabled: !win.typing && !win.mini; onActivated: win.toggleQueue() }
-    Shortcut { sequence: "A"; enabled: !win.typing && !win.mini; onActivated: win.enqueue(false) }
-    Shortcut { sequence: "Shift+A"; enabled: !win.typing && !win.mini; onActivated: win.enqueue(true) }
+    Shortcut { sequence: "L"; enabled: !win.typing; onActivated: { if (win.mini) win.toggleMini(); win.closeCinema(); win.pane = 1; backend.revealCurrent() } }
+    Shortcut { sequence: "U"; enabled: !win.typing && win.browsing; onActivated: win.toggleQueue() }
+    Shortcut { sequence: "A"; enabled: !win.typing && win.browsing; onActivated: win.enqueue(false) }
+    Shortcut { sequence: "Shift+A"; enabled: !win.typing && win.browsing; onActivated: win.enqueue(true) }
     Shortcut {
-        sequence: "Delete"; enabled: !win.typing && win.pane === 2
+        sequence: "Delete"; enabled: !win.typing && win.browsing && win.pane === 2
         onActivated: if (win.queueRow > 0) backend.removeFromQueue(win.queueRow)
     }
     Shortcut { sequence: "G"; enabled: !win.typing; onActivated: backend.cycleReplayGain() }
     Shortcut { sequence: "T"; enabled: !win.typing; onActivated: backend.cycleSleep() }
-    Shortcut { sequence: "F"; enabled: !win.typing && !win.mini; onActivated: win.toggleFavorite() }
-    Shortcut { sequence: "Shift+F"; enabled: !win.typing && !win.mini; onActivated: { win.pane = 1; backend.showFavorites() } }
-    Shortcut { sequence: "H"; enabled: !win.typing && !win.mini; onActivated: { win.pane = 1; backend.showRecent() } }
-    Shortcut { sequences: ["Menu", "Shift+F10"]; enabled: !win.typing && !win.mini; onActivated: win.openMenu() }
-    Shortcut { sequence: "/"; enabled: !win.typing && !win.mini; onActivated: win.openSearch() }
-    Shortcut { sequences: [StandardKey.Find]; enabled: !win.mini; onActivated: win.openSearch() }
+    Shortcut { sequence: "F"; enabled: !win.typing && win.browsing; onActivated: win.toggleFavorite() }
+    Shortcut { sequence: "Shift+F"; enabled: !win.typing && win.browsing; onActivated: { win.pane = 1; backend.showFavorites() } }
+    Shortcut { sequence: "H"; enabled: !win.typing && win.browsing; onActivated: { win.pane = 1; backend.showRecent() } }
+    Shortcut { sequences: ["Menu", "Shift+F10"]; enabled: !win.typing && win.browsing; onActivated: win.openMenu() }
+    Shortcut { sequence: "/"; enabled: !win.typing && win.browsing; onActivated: win.openSearch() }
+    Shortcut { sequences: [StandardKey.Find]; enabled: win.browsing; onActivated: win.openSearch() }
     Shortcut {
         sequence: "Escape"; enabled: !win.typing
-        onActivated: backend.filter !== "" ? win.closeSearch() : backend.clearProblem()
+        onActivated: win.cinema ? win.closeCinema() : backend.filter !== "" ? win.closeSearch() : backend.clearProblem()
     }
 
     // The cursor lands on the playing track when a library shows it, and on
@@ -349,7 +394,8 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 0
-            visible: !win.mini
+            // Under the full-screen view once it has faded in.
+            visible: !win.mini && !(win.cinema && cinemaView.opacity === 1)
 
             RowLayout {
                 Layout.fillWidth: true
@@ -1497,11 +1543,15 @@ ApplicationWindow {
                     anchors.rightMargin: 16
                     spacing: 16
                     readonly property real side: (width - 32) * 0.3
+                    // The buttons on the right keep their room in a narrow
+                    // window, and the track's name gives it up.
+                    readonly property real rightSide: Math.max(side, 292)
+                    readonly property real leftSide: Math.max(140, side * 2 - rightSide)
 
                     // The track; clicking it goes to it in the library.
                     RowLayout {
-                        Layout.preferredWidth: bar.side
-                        Layout.maximumWidth: bar.side
+                        Layout.preferredWidth: bar.leftSide
+                        Layout.maximumWidth: bar.leftSide
                         spacing: 14
 
                         CoverArt {
@@ -1552,14 +1602,19 @@ ApplicationWindow {
                         }
                     }
 
+                    // Takes all the room the sides leave, however wide the
+                    // window: a layout's own maximum would otherwise cap it at
+                    // its seek bar's, leaving a gap at the end of the bar and
+                    // the controls off center.
                     Transport {
                         Layout.fillWidth: true
+                        Layout.maximumWidth: Number.POSITIVE_INFINITY
                     }
 
                     // Sleep, leveling, the queue, the mini player, and the volume.
                     RowLayout {
-                        Layout.preferredWidth: bar.side
-                        Layout.maximumWidth: bar.side
+                        Layout.preferredWidth: bar.rightSide
+                        Layout.maximumWidth: bar.rightSide
                         spacing: 2
 
                         Item { Layout.fillWidth: true }
@@ -1605,6 +1660,15 @@ ApplicationWindow {
                             icon.color: win.secondary
                             tip: qsTr("Mini player (Ctrl+M)")
                             onClicked: win.toggleMini()
+                        }
+                        IconButton {
+                            objectName: "cinemaButton"
+                            Layout.preferredWidth: 38
+                            glyph: "fullscreen"
+                            size: 19
+                            icon.color: win.secondary
+                            tip: qsTr("Full screen (F11)")
+                            onClicked: win.openCinema()
                         }
                         IconButton {
                             Layout.preferredWidth: 38
@@ -1701,13 +1765,24 @@ ApplicationWindow {
             }
         }
 
+        Cinema {
+            id: cinemaView
+            objectName: "cinema"
+            anchors.fill: parent
+            shown: win.cinema
+            sleepTip: win.sleepTip()
+            sleepLabel: backend.sleepMinutes < 0 ? qsTr("End of track") : win.timeOfDay(backend.sleepEndsAt)
+            gainTip: win.gainTip()
+            onCloseRequested: win.closeCinema()
+        }
+
         // A brief note for things done that show nowhere else.
         Rectangle {
             id: toast
             objectName: "toast"
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: (win.mini ? 0 : win.barHeight) + 16
+            anchors.bottomMargin: win.cinema ? win.px(96) : (win.mini ? 0 : win.barHeight) + 16
             width: Math.min(toastLabel.implicitWidth + 32, parent.width - 32)
             height: toastLabel.implicitHeight + 18
             radius: Math.min(theme.radius, height / 2)
@@ -1879,6 +1954,7 @@ ApplicationWindow {
                         { keys: "+ / −", action: qsTr("Volume up or down") },
                         { keys: "M", action: qsTr("Mute") },
                         { keys: "Ctrl M", action: qsTr("Mini player") },
+                        { keys: "F11", action: qsTr("Full screen: only what's playing") },
                         { keys: "O", action: qsTr("Choose the library folder") },
                         { keys: "F5", action: qsTr("Look for new music") },
                         { keys: "?", action: qsTr("Show or hide the shortcuts") },

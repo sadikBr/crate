@@ -11,6 +11,7 @@
         <file alias="LibraryThumb.qml">LibraryThumb.qml</file>
         <file alias="LibraryCard.qml">LibraryCard.qml</file>
         <file alias="NavEntry.qml">NavEntry.qml</file>
+        <file alias="Cinema.qml">Cinema.qml</file>
         <file alias="crate.svg">../share/crate.svg</file>
         <file alias="icons/chevron.svg">icons/chevron.svg</file>
         <file alias="icons/close.svg">icons/close.svg</file>
@@ -31,6 +32,8 @@
         <file alias="icons/gain.svg">icons/gain.svg</file>
         <file alias="icons/mini.svg">icons/mini.svg</file>
         <file alias="icons/expand.svg">icons/expand.svg</file>
+        <file alias="icons/fullscreen.svg">icons/fullscreen.svg</file>
+        <file alias="icons/fullscreen-exit.svg">icons/fullscreen-exit.svg</file>
         <file alias="icons/star.svg">icons/star.svg</file>
         <file alias="icons/star-outline.svg">icons/star-outline.svg</file>
         <file alias="icons/history.svg">icons/history.svg</file>

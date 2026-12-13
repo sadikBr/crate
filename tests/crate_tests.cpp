@@ -1275,6 +1275,17 @@ private slots:
         QTest::keyClick(window, Qt::Key_M, Qt::ControlModifier);
         QVERIFY(!mini->isVisible());
 
+        // F11 shows only what's playing, full screen, and Escape goes back.
+        auto *cinema = item(window->contentItem(), "cinema");
+        QVERIFY(!cinema->isVisible());
+        QTest::keyClick(window, Qt::Key_F11);
+        QTRY_VERIFY(cinema->isVisible());
+        QCOMPARE(item(cinema, "cinemaTitle")->property("text").toString(), backend.currentTitle());
+        QTRY_VERIFY(!item(window->contentItem(), "nowPlayingBar")->isVisible());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!cinema->isVisible());
+        QVERIFY(item(window->contentItem(), "nowPlayingBar")->isVisible());
+
         // F stars the track under the cursor; Shift+F shows the favorites,
         // and H what played lately.
         QTest::keyClick(window, Qt::Key_F);
