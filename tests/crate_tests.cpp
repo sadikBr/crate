@@ -631,6 +631,50 @@ private slots:
         QCOMPARE(again.currentPath(), playing);
     }
 
+    void longTracksPickUpWhereTheyWereLeft() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        QVERIFY(write(root + "/Album B/1 One.OGG.len", "61.5\n"));
+        QVERIFY(write(root + "/Album B/2 Two.flac.len", "120\n"));
+        QVERIFY(write(root + "/Album B/10 Ten.flac.len", "3599.4\n"));
+        QVERIFY(write(root + "/Album B/Disc 2/1 Deep.mp3.len", "30\n"));
+        const QString settings = dir.filePath("crate.conf");
+        const QString ten = root + "/Album B/10 Ten.flac";
+        {
+            Backend backend({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+            backend.openLibrary(root);
+            QTRY_VERIFY(!backend.scanning());
+            backend.selectLibrary(2);
+            QTRY_VERIFY(backend.selectedDuration() > 0);
+            QCOMPARE(backend.tracks()->pathAt(2), ten);
+
+            // Left partway, the long one starts there again; the short one
+            // doesn't.
+            backend.playTrack(1);
+            backend.seek(60000);
+            backend.playTrack(2);
+            QCOMPARE(backend.position(), 0);
+            backend.seek(600000);
+            backend.next();
+            backend.playTrack(1);
+            QCOMPARE(backend.position(), 0);
+            QSignalSpy notices(&backend, &Backend::notice);
+            backend.playTrack(2);
+            QCOMPARE(backend.position(), 600000);
+            QCOMPARE(notices.size(), 1);
+            QCOMPARE(notices[0][0].toString(), QString("resumed"));
+            backend.seek(1800000);
+            backend.playTrack(0);
+        }
+        // And still after a restart.
+        Backend again({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        QTRY_VERIFY(!again.scanning());
+        again.selectLibrary(2);
+        again.playTrack(2);
+        QCOMPARE(again.currentPath(), ten);
+        QCOMPARE(again.position(), 1800000);
+    }
+
     void sleepTimerCyclesAndStopsAtTheEndOfATrack() {
         QTemporaryDir dir;
         Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});

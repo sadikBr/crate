@@ -247,7 +247,7 @@ signals:
     void selectedArtChanged();
     void selectedDurationChanged();
     // Something done that has nothing else to show it, for a brief note:
-    // queued, play-next, copied, sleep, gain, slept.
+    // queued, play-next, copied, sleep, gain, slept, resumed (in seconds).
     void notice(const QString &kind, int count);
 
 private:
@@ -278,6 +278,11 @@ private:
     void queueArrivals();
     void loadSession();
     void sleepNow();
+    // Long tracks pick up where they were left: a recitation, an audiobook
+    // chapter, a mix. Remembered when one is left partway, forgotten when
+    // it plays to its end.
+    void rememberPlace(const QString &path, qint64 position);
+    qint64 placeIn(const QString &path) const;
 
     QSettings m_settings;
     QString m_sessionFile;
@@ -339,6 +344,9 @@ private:
     QStringList m_sessionExpanded;
     bool m_sessionPending = false;
     QTimer m_saveSoon;
+    // Where each long track was left, most recently left first.
+    QHash<QString, qint64> m_places;
+    QStringList m_placeOrder;
 
     int m_sleepMinutes = 0;
     QDateTime m_sleepEndsAt;

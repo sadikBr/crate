@@ -31,6 +31,11 @@
 #include "trackinfo.h"
 
 namespace {
+// A track this long is one to come back to partway.
+constexpr qint64 longTrack = 10 * 60 * 1000;
+// Closer than this to either end, it starts from the top next time.
+constexpr qint64 placeMargin = 30 * 1000;
+constexpr int placesKept = 300;
 QString settingsFile(const QString &given) {
     if (!given.isEmpty())
         return given;
@@ -788,7 +793,32 @@ void Backend::prepareNext() {
 
 // Shows the current track without loading it: what a resumed session, or a
 // queue that was empty, starts from.
+void Backend::rememberPlace(const QString &path, qint64 position) {
+    if (path.isEmpty())
+        return;
+    const qint64 length = std::max<qint64>(m_info->duration(path), path == m_loadedPath ? m_duration : 0);
+    m_placeOrder.removeAll(path);
+    if (length < longTrack || position < placeMargin || position > length - placeMargin) {
+        m_places.remove(path);
+        return;
+    }
+    m_places.insert(path, position);
+    m_placeOrder.prepend(path);
+    while (m_placeOrder.size() > placesKept)
+        m_places.remove(m_placeOrder.takeLast());
+}
+
+qint64 Backend::placeIn(const QString &path) const {
+    return m_places.value(path, 0);
+}
+
 void Backend::cue(qint64 from) {
+    // The track being left keeps its place; the one coming starts from its
+    // own, unless asked to start elsewhere.
+    if (!m_loadedPath.isEmpty() && m_loadedPath != m_queue.current())
+        rememberPlace(m_loadedPath, m_position);
+    if (from == 0)
+        from = placeIn(m_queue.current());
     m_title.clear();
     m_artist.clear();
     m_album.clear();
@@ -811,6 +841,11 @@ void Backend::startCurrent(qint64 from) {
     if (m_queue.isEmpty()) {
         stop();
         return;
+    }
+    if (from == 0) {
+        from = placeIn(m_queue.current());
+        if (from > 0)
+            emit notice("resumed", int(from / 1000));
     }
     cue(from);
     const QString path = m_queue.current();
@@ -907,6 +942,9 @@ void Backend::previous() {
 }
 
 void Backend::trackFinished() {
+    // Played to its end: next time it starts from the top.
+    m_places.remove(m_queue.current());
+    m_placeOrder.removeAll(m_queue.current());
     if (m_sleepMinutes == -1) {
         // Asked to stop at the end of this track: ready the next, paused.
         if (m_queue.next(m_repeat != RepeatOff))
@@ -1120,6 +1158,12 @@ void Backend::saveSession() {
     session["source"] = m_queue.source();
     session["seen"] = QJsonArray::fromStringList(m_queue.seen());
     session["position"] = double(m_position);
+    rememberPlace(m_queue.current(), m_position);
+    QJsonObject places;
+    for (const QString &path : std::as_const(m_placeOrder))
+        places[path] = double(m_places.value(path));
+    session["places"] = places;
+    session["placeOrder"] = QJsonArray::fromStringList(m_placeOrder);
 
     m_settings.setValue("recent", m_recent);
     QDir().mkpath(QFileInfo(m_sessionFile).absolutePath());
@@ -1138,6 +1182,13 @@ void Backend::loadSession() {
     const QJsonObject session = QJsonDocument::fromJson(file.readAll()).object();
     if (session.value("library").toString() != m_settings.value("library").toString())
         return;
+    const QJsonObject places = session.value("places").toObject();
+    for (const QString &path : toStrings(session.value("placeOrder"))) {
+        if (places.contains(path) && QFileInfo::exists(path)) {
+            m_places.insert(path, qint64(places.value(path).toDouble()));
+            m_placeOrder << path;
+        }
+    }
     m_sessionSelected = session.value("selected").toString();
     m_sessionExpanded = toStrings(session.value("expanded"));
     m_sessionPending = true;

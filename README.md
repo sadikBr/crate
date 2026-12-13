@@ -6,6 +6,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 
 - Plays mp3, flac, ogg, opus, m4a, aac, wav, aiff, wma, ape, wv, and more, through Qt Multimedia's FFmpeg backend.
 - Picks up where you left off: the queue, the track and the place in it, and the library you had open come back on launch, paused.
+- Long tracks (over 10 minutes: a recitation, an audiobook chapter, a mix) each keep their place: leave one partway and it starts there again the next time it plays, even after other tracks or a restart. One played to its end starts from the top.
 - Reads each track's tags with `ffprobe` (part of ffmpeg): the list shows "Signal" by Aurora Lane rather than `03-signal.flac`, and albums play in their track order, disc by disc. Tags and lengths are read a few files at a time in the background, cached in `~/.cache/crate/tracks.tsv`, and read again only when a file changes.
 - A library with libraries inside it opens on cards for them, with each one's cover (or its initials, on a color from the theme) above its tracks. Clicking a card opens it; its button plays it.
 - Favorites: star a track or a whole library (F, the star, or its menu), and find them all under Favorites (Shift+F) at the top of the sidebar. Recently played (H) lists what played lately, newest first, with the libraries it came from.

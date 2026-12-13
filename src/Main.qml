@@ -114,6 +114,7 @@ ApplicationWindow {
                            : n < 0 ? qsTr("Stopping after this track")
                            : qsTr("Stopping in %Ln minutes", "", n)
         case "slept": return qsTr("Paused by the sleep timer")
+        case "resumed": return qsTr("Picking up at %1, where you left it").arg(clock(n * 1000))
         case "gain": return n === 0 ? qsTr("Volume leveling off")
                           : n === 1 ? qsTr("Leveling each track's volume")
                           : qsTr("Leveling each album's volume")
