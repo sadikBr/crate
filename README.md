@@ -20,7 +20,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 - Full screen (F11, or the button in the bar): only what's playing, like a film's title card between black bars. The cover floats large and leans after the pointer, spread dark and soft behind everything, and the view takes its color from it. The name is set big beside it, with the progress, the controls, the time, and what plays next. While the music plays and the pointer rests, the controls and the pointer fade, leaving a line of progress. ↑ / ↓ turn the volume, and Escape (or a double-click) goes back.
 - Shows album art: a `cover`, `folder` or `front` picture beside the tracks (or in an `Artwork`, `Scans` or `Covers` folder), shared with an album's disc folders, or the picture inside the file.
 - Natural order, so `2 Song` comes before `10 Song`. Hidden files are skipped, and folders with no audio anywhere below them (artwork, scans) stay out of the tree.
-- Watches the library, so music copied in appears without a rescan.
+- Watches the library, so music copied in appears without a rescan, and joins the queue in its place when the queue was started from that library.
 - Shows up as an MPRIS player, so the media keys, `playerctl`, and the Omarchy shell's media widget control it.
 - Remembers the library folder, volume, shuffle, repeat, leveling, sort order, favorites and what played in `~/.config/crate/crate.conf`, and the session beside it in `session.json`.
 - Follows the Omarchy theme, language and text size (`omarchy display text size`) live.

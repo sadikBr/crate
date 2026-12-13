@@ -446,6 +446,36 @@ private slots:
         QCOMPARE(empty.current(), QString("z"));
     }
 
+    void queueTakesInMusicThatArrivesInItsLibrary() {
+        PlayQueue queue;
+        queue.set({"b", "d", "f"}, 1, false, "album");
+        QVERIFY(queue.remove(2));
+        // New tracks go where the library's order puts them, before the
+        // playing one too; one taken out of the queue stays out.
+        QCOMPARE(queue.addArrivals({"a", "b", "c", "d", "e", "f"}, false), 3);
+        QCOMPARE(queue.order(), QStringList({"a", "b", "c", "d", "e"}));
+        QCOMPARE(queue.current(), QString("d"));
+        QCOMPARE(queue.position(), 3);
+        QCOMPARE(queue.addArrivals({"a", "b", "c", "d", "e", "f"}, false), 0);
+
+        // While shuffling, they come somewhere after the playing track, and
+        // back in order when shuffle goes off.
+        PlayQueue shuffled;
+        shuffled.set({"b", "d"}, 0, true, "album");
+        const QString playing = shuffled.current();
+        QCOMPARE(shuffled.addArrivals({"a", "b", "c", "d"}, true), 2);
+        QCOMPARE(shuffled.position(), 0);
+        QCOMPARE(shuffled.current(), playing);
+        QCOMPARE(shuffled.size(), 4);
+        shuffled.setShuffle(false);
+        QCOMPARE(shuffled.order(), QStringList({"a", "b", "c", "d"}));
+
+        // A queue from no library takes nothing in.
+        PlayQueue search;
+        search.set({"b"}, 0, false);
+        QCOMPARE(search.addArrivals({"a", "b"}, false), 0);
+    }
+
     void tagsAreReadFromFfprobe() {
         const TrackTags tags = TrackTags::fromProbe(QByteArray(R"({
             "format": {"duration": "200.5", "tags": {"TITLE": "Signal", "artist": "Aurora Lane",
@@ -840,6 +870,16 @@ private slots:
         QTRY_VERIFY(!backend.scanning());
         QCOMPARE(backend.selectedName(), QString("Album B"));
         QCOMPARE(backend.selectedTotal(), 4);
+
+        // Music that lands in the library playing joins its queue, and
+        // stays in it through a restart.
+        backend.playTrack(1);
+        const QString playing = backend.currentPath();
+        QCOMPARE(backend.queueSize(), 4);
+        QVERIFY(write(root + "/Album B/9 Nine.flac", "x"));
+        QTRY_COMPARE_WITH_TIMEOUT(backend.queueSize(), 5, 5000);
+        QCOMPARE(backend.currentPath(), playing);
+        QVERIFY(backend.queue().order().contains(root + "/Album B/9 Nine.flac"));
     }
 
     void mprisControlsThePlayer() {

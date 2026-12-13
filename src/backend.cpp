@@ -307,6 +307,7 @@ void Backend::scanFinished() {
         m_selected = -1;
     emit selectedLibraryChanged();
     showSelectedTracks();
+    queueArrivals();
 
     if (!m_watcher.directories().isEmpty())
         m_watcher.removePaths(m_watcher.directories());
@@ -595,7 +596,11 @@ void Backend::playTrack(int row) {
     const QStringList paths = m_tracks.visiblePaths();
     if (row < 0 || row >= paths.size())
         return;
-    m_queue.set(paths, row, m_shuffle);
+    // A library's tracks are its own; a search's, the favorites' or what
+    // played lately belong to no library to follow.
+    const int node = m_libraries.nodeAt(m_selected);
+    const bool library = m_view == ViewLibrary && m_filter.isEmpty() && node >= 0;
+    m_queue.set(paths, row, m_shuffle, library ? m_libraries.tree()[node].path : QString());
     startCurrent();
 }
 
@@ -622,7 +627,8 @@ void Backend::playNode(int node, bool shuffled) {
         return;
     if (shuffled)
         setShuffle(true);
-    m_queue.set(paths, m_shuffle ? int(QRandomGenerator::global()->bounded(int(paths.size()))) : 0, m_shuffle);
+    m_queue.set(paths, m_shuffle ? int(QRandomGenerator::global()->bounded(int(paths.size()))) : 0, m_shuffle,
+                m_libraries.tree()[node].path);
     startCurrent();
 }
 
@@ -684,6 +690,17 @@ void Backend::queueChanged() {
     m_upNext->refresh();
     emit currentChanged();
     m_saveSoon.start();
+}
+
+void Backend::queueArrivals() {
+    const int node = m_queue.source().isEmpty() ? -1 : nodeOfPath(m_queue.source());
+    if (node < 0)
+        return;
+    const QStringList paths = sorted(Library::tracks(m_libraries.tree(), node));
+    if (m_queue.addArrivals(paths, m_shuffle) > 0) {
+        m_info->request(paths);
+        queueChanged();
+    }
 }
 
 QMediaPlayer *Backend::makePlayer() {
@@ -1104,6 +1121,8 @@ void Backend::saveSession() {
     session["queue"] = QJsonArray::fromStringList(m_queue.order());
     session["original"] = QJsonArray::fromStringList(m_queue.original());
     session["at"] = m_queue.position();
+    session["source"] = m_queue.source();
+    session["seen"] = QJsonArray::fromStringList(m_queue.seen());
     session["position"] = double(m_position);
 
     m_settings.setValue("recent", m_recent);
@@ -1142,9 +1161,18 @@ void Backend::loadSession() {
             original << path;
     if (queue.isEmpty())
         return;
+    // A session saved before queues knew their library: one whose tracks
+    // all come from one folder came from that folder.
+    QString source = session.value("source").toString();
+    if (!session.contains("source")) {
+        const QString folder = QFileInfo(original.value(0, queue.value(0))).absolutePath();
+        const QStringList &all = original.isEmpty() ? queue : original;
+        if (std::all_of(all.begin(), all.end(), [&](const QString &path) { return QFileInfo(path).absolutePath() == folder; }))
+            source = folder;
+    }
     // The position counts only if the track that was playing is still there.
     const QString playing = saved.value(session.value("at").toInt());
-    m_queue.restore(queue, original, at);
+    m_queue.restore(queue, original, at, source, toStrings(session.value("seen")));
     cue(m_queue.current() == playing ? qint64(session.value("position").toDouble()) : 0);
 }
 

@@ -274,6 +274,8 @@ private:
     void showEmbeddedArt(const QImage &image);
     void updateTotal();
     void queueChanged();
+    // Music that arrived in the library the queue was started from joins it.
+    void queueArrivals();
     void loadSession();
     void sleepNow();
 
