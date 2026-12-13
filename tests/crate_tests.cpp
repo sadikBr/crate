@@ -421,7 +421,7 @@ private slots:
         queue.setShuffle(false);
         QCOMPARE(queue.current(), playing);
         QCOMPARE(queue.order(), tracks);
-        QVERIFY(queue.next(false));
+        QVERIFY(queue.next(true));
         QCOMPARE(queue.current(), QString::number(playing.toInt() + 1 < 50 ? playing.toInt() + 1 : 0));
     }
 
