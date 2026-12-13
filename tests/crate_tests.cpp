@@ -675,6 +675,87 @@ private slots:
         QCOMPARE(again.position(), 1800000);
     }
 
+    void speedStepsAndIsKept() {
+        QTemporaryDir dir;
+        const QString settings = dir.filePath("crate.conf");
+        {
+            Backend backend({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+            QCOMPARE(backend.speed(), 1.0);
+            backend.changeSpeed(1);
+            QCOMPARE(backend.speed(), 1.1);
+            backend.changeSpeed(-2);
+            QCOMPARE(backend.speed(), 0.9);
+            backend.cycleSpeed();
+            QCOMPARE(backend.speed(), 1.0);
+            backend.cycleSpeed();
+            QCOMPARE(backend.speed(), 1.25);
+            // Set from outside, as MPRIS may, it still steps from there.
+            backend.setSpeed(1.3);
+            backend.changeSpeed(1);
+            QCOMPARE(backend.speed(), 1.5);
+            backend.setSpeed(9);
+            QCOMPARE(backend.speed(), Backend::fastest);
+            backend.changeSpeed(1);
+            QCOMPARE(backend.speed(), Backend::fastest);
+            backend.setSpeed(1.5);
+        }
+        Backend again({settings, nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        QCOMPARE(again.speed(), 1.5);
+    }
+
+    void aPassagePlaysOverAndOver() {
+        QTemporaryDir dir;
+        const QString root = makeLibrary(dir.path());
+        Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
+        backend.openLibrary(root);
+        QTRY_VERIFY(!backend.scanning());
+        backend.selectLibrary(2);
+        backend.playTrack(0);
+
+        // B marks where it starts, then where it ends, and goes back to the
+        // start; a B right on A marks A again.
+        backend.seek(10000);
+        backend.markLoop();
+        QCOMPARE(backend.loopStart(), 10000);
+        QCOMPARE(backend.loopEnd(), -1);
+        backend.seek(10500);
+        backend.markLoop();
+        QCOMPARE(backend.loopStart(), 10500);
+        backend.seek(20000);
+        backend.markLoop();
+        QCOMPARE(backend.loopEnd(), 20000);
+        QCOMPARE(backend.position(), 10500);
+
+        // Reaching the end goes back to the start, for no end of times...
+        backend.reachedPosition(20000);
+        QCOMPARE(backend.position(), 10500);
+        QCOMPARE(backend.timesPlayed(), 1);
+        backend.reachedPosition(20000);
+        QCOMPARE(backend.position(), 10500);
+
+        // ...or as many as asked, then on with the track.
+        backend.setRepeatTimes(3);
+        backend.reachedPosition(20000);
+        QCOMPARE(backend.loopStart(), -1);
+        QCOMPARE(backend.position(), 20000);
+
+        // Another track lets a passage go, and B lets it go too.
+        backend.seek(1000);
+        backend.markLoop();
+        backend.seek(5000);
+        backend.markLoop();
+        backend.markLoop();
+        QCOMPARE(backend.loopStart(), -1);
+        backend.markLoop();
+        QVERIFY(backend.loopStart() >= 0);
+        backend.next();
+        QCOMPARE(backend.loopStart(), -1);
+        QCOMPARE(backend.timesPlayed(), 0);
+
+        backend.cycleRepeatTimes();
+        QCOMPARE(backend.repeatTimes(), 5);
+    }
+
     void sleepTimerCyclesAndStopsAtTheEndOfATrack() {
         QTemporaryDir dir;
         Backend backend({dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"), fakeProbe(dir.path()), dir.filePath("cache")});
@@ -1354,6 +1435,13 @@ private slots:
         QCOMPARE(backend.queueSize(), queued);
         QTest::keyClick(window, Qt::Key_U);
         QVERIFY(!upNext->isVisible());
+
+        // [ and ] make it slower and faster.
+        const double speed = backend.speed();
+        QTest::keyClick(window, Qt::Key_BracketRight);
+        QVERIFY(backend.speed() > speed);
+        QTest::keyClick(window, Qt::Key_BracketLeft);
+        QCOMPARE(backend.speed(), speed);
 
         // L goes from anywhere to the playing track's library.
         backend.selectLibrary(0);

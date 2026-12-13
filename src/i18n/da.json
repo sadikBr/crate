@@ -2,6 +2,7 @@
   "%1 hr %2 min": "%1 t %2 min",
   "%1 min": "%1 min",
   "%1 of %2": "%1 af %2",
+  "%1×": "%1×",
   "%Ln libraries": {
     "one": "%Ln bibliotek",
     "other": "%Ln biblioteker"
@@ -51,9 +52,11 @@
   "Favorite libraries": "Favoritbiblioteker",
   "Favorites": "Favoritter",
   "Fold the libraries away": "Fold bibliotekerne sammen",
+  "From %1: B again where the passage ends": "Fra %1: B igen, hvor passagen slutter",
   "Full screen (F11)": "Fuld skærm (F11)",
   "Full screen: only what's playing": "Fuld skærm: kun det, der spiller",
   "Full window (Ctrl+M)": "Fuldt vindue (Ctrl+M)",
+  "How many times a track or passage repeats": "Hvor mange gange et nummer eller en passage gentages",
   "It becomes your library, and every folder inside it a sub-library with its own tracks and everything below it.": "Den bliver dit bibliotek, og hver mappe i den et underbibliotek med sine egne numre og alt under det.",
   "Leave full screen (Esc)": "Forlad fuld skærm (Esc)",
   "Length": "Længde",
@@ -84,6 +87,8 @@
   "Nothing playing": "Intet afspilles",
   "Now playing": "Spiller nu",
   "Open the folder": "Åbn mappen",
+  "Passage from %1: press B again where it ends": "Passage fra %1: tryk B igen, hvor den slutter",
+  "Passage let go": "Passagen sluppet",
   "Paused": "Sat på pause",
   "Paused by the sleep timer": "Sat på pause af sleep-timeren",
   "Pick a folder of music": "Vælg en mappe med musik",
@@ -95,6 +100,26 @@
   "Play or pause (Space)": "Afspil eller pause (Space)",
   "Play the selected track, or the whole library": "Afspil det valgte nummer eller hele biblioteket",
   "Played lately": "Afspillet for nylig",
+  "Played the passage %Ln times": {
+    "one": "Spillede passagen %Ln gang",
+    "other": "Spillede passagen %Ln gange"
+  },
+  "Played this track %Ln times": {
+    "one": "Spillede nummeret %Ln gang",
+    "other": "Spillede nummeret %Ln gange"
+  },
+  "Playing %1 to %2 over and over": "Spiller %1 til %2 igen og igen",
+  "Playing %1 to %2 over and over: B lets it go": "Spiller %1 til %2 igen og igen: B slipper den",
+  "Playing %1 to %2, %Ln times": {
+    "one": "Spiller %1 til %2, %Ln gang",
+    "other": "Spiller %1 til %2, %Ln gange"
+  },
+  "Playing %1 to %2, %Ln times: B lets it go": {
+    "one": "Spiller %1 til %2, %Ln gang: B slipper den",
+    "other": "Spiller %1 til %2, %Ln gange: B slipper den"
+  },
+  "Playing at %1": "Spiller med %1",
+  "Playing at %1 ([ slower, ] faster)": "Spiller med %1 ([ langsommere, ] hurtigere)",
   "Previous (P)": "Forrige (P)",
   "Quit": "Afslut",
   "Recently added": "Senest tilføjet",
@@ -106,9 +131,25 @@
   "Remove from the queue (Delete)": "Fjern fra køen (Delete)",
   "Removed from favorites": "Fjernet fra favoritter",
   "Repeat (R)": "Gentag (R)",
+  "Repeat a passage: B where it starts, B where it ends": "Gentag en passage: B hvor den starter, B hvor den slutter",
+  "Repeat a passage: where it starts, where it ends, let go": "Gentag en passage: hvor den starter, hvor den slutter, slip",
   "Repeat off, the library, or this track": "Gentag fra, biblioteket eller dette nummer",
+  "Repeating a track or passage %Ln times": {
+    "one": "Gentager et nummer eller en passage %Ln gang",
+    "other": "Gentager et nummer eller en passage %Ln gange"
+  },
+  "Repeating a track or passage %Ln times (Shift+R)": {
+    "one": "Gentager et nummer eller en passage %Ln gang (Shift+R)",
+    "other": "Gentager et nummer eller en passage %Ln gange (Shift+R)"
+  },
+  "Repeating a track or passage with no end": "Gentager et nummer eller en passage uden ende",
+  "Repeating a track or passage with no end (Shift+R)": "Gentager et nummer eller en passage uden ende (Shift+R)",
   "Repeating the library (R)": "Gentager biblioteket (R)",
-  "Repeating this track (R)": "Gentager dette nummer (R)",
+  "Repeating this track %Ln times (R; Shift+R for how many)": {
+    "one": "Gentager dette nummer %Ln gang (R; Shift+R for antal)",
+    "other": "Gentager dette nummer %Ln gange (R; Shift+R for antal)"
+  },
+  "Repeating this track (R; Shift+R for how many)": "Gentager dette nummer (R; Shift+R for antal)",
   "Search the whole library": "Søg i hele biblioteket",
   "Search the whole library (/)": "Søg i hele biblioteket (/)",
   "Searching all of %1": "Søger i hele %1",
@@ -131,7 +172,10 @@
   "Sleep timer": "Sleep-timer",
   "Sleep timer (T)": "Sleep-timer (T)",
   "Sleep timer off": "Sleep-timer slået fra",
+  "Sleep timer, leveling, speed and passages": "Sovetimer, udjævning, hastighed og passager",
+  "Slower or faster": "Langsommere eller hurtigere",
   "Sort the tracks": "Sortér numrene",
+  "Speed ([ slower, ] faster)": "Hastighed ([ langsommere, ] hurtigere)",
   "Star a track or a library with F, or from its menu, and it shows up here.": "Giv et nummer eller et bibliotek en stjerne med F eller fra dets menu, så vises det her.",
   "Stopping after this track": "Stopper efter dette nummer",
   "Stopping after this track (T)": "Stopper efter dette nummer (T)",

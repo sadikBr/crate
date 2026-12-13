@@ -2,6 +2,7 @@
   "%1 hr %2 min": "%1 hr %2 min",
   "%1 min": "%1 min",
   "%1 of %2": "%1 of %2",
+  "%1×": "%1×",
   "%Ln libraries": {
     "one": "%Ln library",
     "other": "%Ln libraries"
@@ -51,9 +52,11 @@
   "Favorite libraries": "Favorite libraries",
   "Favorites": "Favorites",
   "Fold the libraries away": "Fold the libraries away",
+  "From %1: B again where the passage ends": "From %1: B again where the passage ends",
   "Full screen (F11)": "Full screen (F11)",
   "Full screen: only what's playing": "Full screen: only what's playing",
   "Full window (Ctrl+M)": "Full window (Ctrl+M)",
+  "How many times a track or passage repeats": "How many times a track or passage repeats",
   "It becomes your library, and every folder inside it a sub-library with its own tracks and everything below it.": "It becomes your library, and every folder inside it a sub-library with its own tracks and everything below it.",
   "Leave full screen (Esc)": "Leave full screen (Esc)",
   "Length": "Length",
@@ -84,6 +87,8 @@
   "Nothing playing": "Nothing playing",
   "Now playing": "Now playing",
   "Open the folder": "Open the folder",
+  "Passage from %1: press B again where it ends": "Passage from %1: press B again where it ends",
+  "Passage let go": "Passage let go",
   "Paused": "Paused",
   "Paused by the sleep timer": "Paused by the sleep timer",
   "Pick a folder of music": "Pick a folder of music",
@@ -95,6 +100,26 @@
   "Play or pause (Space)": "Play or pause (Space)",
   "Play the selected track, or the whole library": "Play the selected track, or the whole library",
   "Played lately": "Played lately",
+  "Played the passage %Ln times": {
+    "one": "Played the passage %Ln time",
+    "other": "Played the passage %Ln times"
+  },
+  "Played this track %Ln times": {
+    "one": "Played this track %Ln time",
+    "other": "Played this track %Ln times"
+  },
+  "Playing %1 to %2 over and over": "Playing %1 to %2 over and over",
+  "Playing %1 to %2 over and over: B lets it go": "Playing %1 to %2 over and over: B lets it go",
+  "Playing %1 to %2, %Ln times": {
+    "one": "Playing %1 to %2, %Ln time",
+    "other": "Playing %1 to %2, %Ln times"
+  },
+  "Playing %1 to %2, %Ln times: B lets it go": {
+    "one": "Playing %1 to %2, %Ln time: B lets it go",
+    "other": "Playing %1 to %2, %Ln times: B lets it go"
+  },
+  "Playing at %1": "Playing at %1",
+  "Playing at %1 ([ slower, ] faster)": "Playing at %1 ([ slower, ] faster)",
   "Previous (P)": "Previous (P)",
   "Quit": "Quit",
   "Recently added": "Recently added",
@@ -106,9 +131,25 @@
   "Remove from the queue (Delete)": "Remove from the queue (Delete)",
   "Removed from favorites": "Removed from favorites",
   "Repeat (R)": "Repeat (R)",
+  "Repeat a passage: B where it starts, B where it ends": "Repeat a passage: B where it starts, B where it ends",
+  "Repeat a passage: where it starts, where it ends, let go": "Repeat a passage: where it starts, where it ends, let go",
   "Repeat off, the library, or this track": "Repeat off, the library, or this track",
+  "Repeating a track or passage %Ln times": {
+    "one": "Repeating a track or passage %Ln time",
+    "other": "Repeating a track or passage %Ln times"
+  },
+  "Repeating a track or passage %Ln times (Shift+R)": {
+    "one": "Repeating a track or passage %Ln time (Shift+R)",
+    "other": "Repeating a track or passage %Ln times (Shift+R)"
+  },
+  "Repeating a track or passage with no end": "Repeating a track or passage with no end",
+  "Repeating a track or passage with no end (Shift+R)": "Repeating a track or passage with no end (Shift+R)",
   "Repeating the library (R)": "Repeating the library (R)",
-  "Repeating this track (R)": "Repeating this track (R)",
+  "Repeating this track %Ln times (R; Shift+R for how many)": {
+    "one": "Repeating this track %Ln time (R; Shift+R for how many)",
+    "other": "Repeating this track %Ln times (R; Shift+R for how many)"
+  },
+  "Repeating this track (R; Shift+R for how many)": "Repeating this track (R; Shift+R for how many)",
   "Search the whole library": "Search the whole library",
   "Search the whole library (/)": "Search the whole library (/)",
   "Searching all of %1": "Searching all of %1",
@@ -131,7 +172,10 @@
   "Sleep timer": "Sleep timer",
   "Sleep timer (T)": "Sleep timer (T)",
   "Sleep timer off": "Sleep timer off",
+  "Sleep timer, leveling, speed and passages": "Sleep timer, leveling, speed and passages",
+  "Slower or faster": "Slower or faster",
   "Sort the tracks": "Sort the tracks",
+  "Speed ([ slower, ] faster)": "Speed ([ slower, ] faster)",
   "Star a track or a library with F, or from its menu, and it shows up here.": "Star a track or a library with F, or from its menu, and it shows up here.",
   "Stopping after this track": "Stopping after this track",
   "Stopping after this track (T)": "Stopping after this track (T)",

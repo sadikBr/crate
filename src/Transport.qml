@@ -28,6 +28,11 @@ ColumnLayout {
                          : number(minutes) + ":" + two(seconds)
     }
 
+    function count(n) {
+        void translator.language
+        return n.toLocaleString(Qt.locale(), 'f', 0)
+    }
+
     spacing: 0
     LayoutMirroring.enabled: false
     LayoutMirroring.childrenInherit: true
@@ -81,10 +86,23 @@ ColumnLayout {
             glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
             size: transport.compact ? 16 : 18
             icon.color: backend.repeat !== 0 ? theme.accent : transport.secondary
-            tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
+            tip: backend.repeat === 2 && backend.repeatTimes > 0
+                 ? qsTr("Repeating this track %Ln times (R; Shift+R for how many)", "", backend.repeatTimes)
+               : backend.repeat === 2 ? qsTr("Repeating this track (R; Shift+R for how many)")
                : backend.repeat === 1 ? qsTr("Repeating the library (R)")
                : qsTr("Repeat (R)")
             onClicked: backend.cycleRepeat()
+
+            // How many times, while it repeats a track a set number.
+            Label {
+                x: parent.width / 2 + parent.icon.width / 2 - width / 2
+                y: parent.height / 2 - parent.icon.height / 2 - height / 2
+                visible: backend.repeat === 2 && backend.repeatTimes > 0
+                text: transport.count(Math.max(0, backend.repeatTimes - backend.timesPlayed))
+                color: theme.accent
+                font.pixelSize: Math.round(9 * transport.textScale)
+                font.bold: true
+            }
         }
     }
 
@@ -110,6 +128,8 @@ ColumnLayout {
             value: backend.position
             enabled: backend.duration > 0
             onMoved: backend.seek(value)
+            markStart: backend.loopStart
+            markEnd: backend.loopEnd
         }
         Label {
             Layout.minimumWidth: Math.round(40 * transport.textScale)

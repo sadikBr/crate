@@ -34,6 +34,8 @@
         <file alias="icons/mini.svg">icons/mini.svg</file>
         <file alias="icons/expand.svg">icons/expand.svg</file>
         <file alias="icons/fullscreen.svg">icons/fullscreen.svg</file>
+        <file alias="icons/more.svg">icons/more.svg</file>
+        <file alias="icons/loop.svg">icons/loop.svg</file>
         <file alias="icons/fullscreen-exit.svg">icons/fullscreen-exit.svg</file>
         <file alias="icons/star.svg">icons/star.svg</file>
         <file alias="icons/star-outline.svg">icons/star-outline.svg</file>

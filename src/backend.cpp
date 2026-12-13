@@ -36,6 +36,11 @@ constexpr qint64 longTrack = 10 * 60 * 1000;
 // Closer than this to either end, it starts from the top next time.
 constexpr qint64 placeMargin = 30 * 1000;
 constexpr int placesKept = 300;
+const QList<double> speedSteps{0.5, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0};
+const QList<double> speedCycle{1.0, 1.25, 1.5, 2.0, 0.75};
+const QList<int> timesCycle{0, 2, 3, 5, 7, 10};
+// A passage shorter than this is a slip of the key, not a passage.
+constexpr qint64 shortestLoop = 1000;
 QString settingsFile(const QString &given) {
     if (!given.isEmpty())
         return given;
@@ -70,6 +75,8 @@ Backend::Backend(const Options &options, QObject *parent)
     m_repeat = std::clamp(m_settings.value("repeat", int(RepeatOff)).toInt(), int(RepeatOff), int(RepeatOne));
     m_gain = std::clamp(m_settings.value("replayGain", int(GainOff)).toInt(), int(GainOff), int(GainAlbum));
     m_sort = std::clamp(m_settings.value("sort", int(SortAlbum)).toInt(), int(SortAlbum), int(SortAdded));
+    m_speed = std::clamp(m_settings.value("speed", 1.0).toDouble(), slowest, fastest);
+    m_repeatTimes = std::max(0, m_settings.value("repeatTimes", 0).toInt());
     m_favorites = m_settings.value("favorites").toStringList();
     m_recent = m_settings.value("recent").toStringList();
 
@@ -707,16 +714,16 @@ void Backend::queueArrivals() {
 QMediaPlayer *Backend::makePlayer() {
     auto *player = new QMediaPlayer(this);
     player->setAudioOutput(new QAudioOutput(player));
+    // Faster or slower at the same pitch, where this Qt can keep it.
+    player->setProperty("pitchCompensation", true);
+    player->setPlaybackRate(m_speed);
 
     // Two players take turns, so each answers only while it is the one
     // playing; the other is loading the next track.
     connect(player, &QMediaPlayer::positionChanged, this, [this, player](qint64 position) {
         if (player != m_player)
             return;
-        m_position = position;
-        emit positionChanged();
-        if (m_duration > 0 && m_duration - position < preloadBefore)
-            prepareNext();
+        reachedPosition(position);
     });
     connect(player, &QMediaPlayer::durationChanged, this, [this, player](qint64 duration) {
         if (player != m_player)
@@ -819,6 +826,8 @@ void Backend::cue(qint64 from) {
         rememberPlace(m_loadedPath, m_position);
     if (from == 0)
         from = placeIn(m_queue.current());
+    // A passage and a count belong to the track they were for.
+    clearLoop();
     m_title.clear();
     m_artist.clear();
     m_album.clear();
@@ -955,9 +964,30 @@ void Backend::trackFinished() {
         emit notice("slept", 0);
         return;
     }
+    if (m_loopEnd >= 0) {
+        // The passage ran to the end of the track.
+        reachedPosition(m_loopEnd);
+        if (m_loopEnd >= 0) {
+            play();
+            return;
+        }
+    }
     if (m_repeat == RepeatOne) {
-        seek(0);
-        play();
+        ++m_timesPlayed;
+        if (m_repeatTimes == 0 || m_timesPlayed < m_repeatTimes) {
+            emit loopChanged();
+            seek(0);
+            play();
+            return;
+        }
+        // Played as many times as asked: on to the next, as without repeat.
+        m_timesPlayed = 0;
+        emit loopChanged();
+        emit notice("repeat-done", m_repeatTimes);
+        if (m_queue.next(false))
+            startCurrent();
+        else
+            setPlaying(false);
     } else if (m_queue.next(m_repeat == RepeatAll)) {
         startCurrent();
     } else {
@@ -1069,6 +1099,103 @@ void Backend::setReplayGain(int gain) {
     m_settings.setValue("replayGain", gain);
     applyVolume();
     emit replayGainChanged();
+}
+
+void Backend::setSpeed(double speed) {
+    speed = std::clamp(std::round(speed * 100) / 100, slowest, fastest);
+    if (qFuzzyCompare(speed, m_speed))
+        return;
+    m_speed = speed;
+    m_settings.setValue("speed", speed);
+    for (QMediaPlayer *player : {m_player, m_nextPlayer})
+        if (player)
+            player->setPlaybackRate(speed);
+    emit speedChanged();
+    emit notice("speed", int(std::round(speed * 100)));
+}
+
+void Backend::changeSpeed(int steps) {
+    // From the nearest usual speed, so a speed set from outside still steps.
+    qsizetype at = 0;
+    for (qsizetype i = 0; i < speedSteps.size(); ++i)
+        if (std::abs(speedSteps[i] - m_speed) < std::abs(speedSteps[at] - m_speed))
+            at = i;
+    // Between two steps, the first one each way is the nearest one past it.
+    if (steps > 0 && speedSteps[at] > m_speed + 0.001)
+        --steps;
+    if (steps < 0 && speedSteps[at] < m_speed - 0.001)
+        ++steps;
+    setSpeed(speedSteps[std::clamp(at + steps, qsizetype(0), speedSteps.size() - 1)]);
+}
+
+void Backend::cycleSpeed() {
+    const qsizetype at = speedCycle.indexOf(m_speed);
+    setSpeed(speedCycle[at < 0 ? 0 : (at + 1) % speedCycle.size()]);
+}
+
+void Backend::reachedPosition(qint64 position) {
+    m_position = position;
+    emit positionChanged();
+    if (m_loopEnd >= 0 && position >= m_loopEnd) {
+        ++m_timesPlayed;
+        if (m_repeatTimes == 0 || m_timesPlayed < m_repeatTimes) {
+            emit loopChanged();
+            seek(m_loopStart);
+            return;
+        }
+        // Played as many times as asked: on with the track.
+        clearLoop();
+        emit notice("loop-done", m_repeatTimes);
+    }
+    if (m_duration > 0 && m_duration - position < preloadBefore)
+        prepareNext();
+}
+
+void Backend::markLoop() {
+    if (m_queue.isEmpty())
+        return;
+    if (m_loopStart < 0 || (m_loopEnd < 0 && m_position < m_loopStart + shortestLoop)) {
+        // A again, when B would come before it or right on it.
+        m_loopStart = m_position;
+        m_loopEnd = -1;
+        m_timesPlayed = 0;
+        emit loopChanged();
+        emit notice("loop-start", 0);
+    } else if (m_loopEnd < 0) {
+        m_loopEnd = m_position;
+        m_timesPlayed = 0;
+        emit loopChanged();
+        emit notice("loop-set", m_repeatTimes);
+        seek(m_loopStart);
+    } else {
+        clearLoop();
+        emit notice("loop-cleared", 0);
+    }
+}
+
+void Backend::clearLoop() {
+    if (m_loopStart < 0 && m_loopEnd < 0 && m_timesPlayed == 0)
+        return;
+    m_loopStart = -1;
+    m_loopEnd = -1;
+    m_timesPlayed = 0;
+    emit loopChanged();
+}
+
+void Backend::setRepeatTimes(int times) {
+    times = std::max(0, times);
+    if (times == m_repeatTimes)
+        return;
+    m_repeatTimes = times;
+    m_settings.setValue("repeatTimes", times);
+    // A count already past the new one finishes on this time round.
+    emit repeatTimesChanged();
+    emit notice("repeat-times", times);
+}
+
+void Backend::cycleRepeatTimes() {
+    const qsizetype at = timesCycle.indexOf(m_repeatTimes);
+    setRepeatTimes(timesCycle[at < 0 ? 0 : (at + 1) % timesCycle.size()]);
 }
 
 void Backend::cycleReplayGain() {

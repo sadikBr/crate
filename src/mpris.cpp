@@ -40,6 +40,7 @@ Mpris::Mpris(Backend *backend, QObject *parent) : QObject(parent), m_backend(bac
         changed({{"Volume", m_backend->muted() ? 0.0 : m_backend->volume()}});
     });
     connect(backend, &Backend::shuffleChanged, this, [this] { changed({{"Shuffle", m_backend->shuffle()}}); });
+    connect(backend, &Backend::speedChanged, this, [this] { changed({{"Rate", m_backend->speed()}}); });
     connect(backend, &Backend::repeatChanged, this, [this] { changed({{"LoopStatus", loopName(m_backend->repeat())}}); });
     connect(backend, &Backend::seeked, player, [player](qint64 ms) { emit player->Seeked(ms * 1000); });
 }
@@ -100,6 +101,24 @@ void MprisPlayer::setLoopStatus(const QString &status) {
     m_mpris->backend()->setRepeat(status == "Track" ? Backend::RepeatOne
                                   : status == "Playlist" ? Backend::RepeatAll
                                                          : Backend::RepeatOff);
+}
+
+double MprisPlayer::rate() const {
+    return m_mpris->backend()->speed();
+}
+
+void MprisPlayer::setRate(double rate) {
+    // A rate of 0 is pausing, which Pause does.
+    if (rate > 0)
+        m_mpris->backend()->setSpeed(rate);
+}
+
+double MprisPlayer::minimumRate() const {
+    return Backend::slowest;
+}
+
+double MprisPlayer::maximumRate() const {
+    return Backend::fastest;
 }
 
 bool MprisPlayer::shuffle() const {

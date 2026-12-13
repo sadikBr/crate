@@ -11,6 +11,12 @@ Slider {
     padding: 6
     implicitHeight: 20
     readonly property bool active: enabled && (hovered || pressed)
+    // A passage marked on the bar, in its values: A alone, or A to B.
+    property real markStart: -1
+    property real markEnd: -1
+    function along(v) {
+        return to > from ? Math.max(0, Math.min(1, (v - from) / (to - from))) : 0
+    }
 
     background: Item {
         x: bar.leftPadding
@@ -32,6 +38,29 @@ Slider {
             width: bar.position * parent.width
             radius: height / 2
             color: bar.active ? theme.accent : Qt.alpha(theme.foreground, 0.85)
+        }
+        // The passage, over the track, with a tick at each end.
+        Rectangle {
+            visible: bar.markStart >= 0 && bar.markEnd >= 0
+            x: bar.along(bar.markStart) * parent.width
+            width: Math.max(2, (bar.along(bar.markEnd) - bar.along(bar.markStart)) * parent.width)
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            radius: height / 2
+            color: Qt.alpha(theme.accent, 0.55)
+        }
+        Repeater {
+            model: [bar.markStart, bar.markEnd]
+            delegate: Rectangle {
+                required property real modelData
+                visible: modelData >= 0
+                x: bar.along(modelData) * parent.width - width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                width: 2
+                height: 12
+                radius: 1
+                color: theme.accent
+            }
         }
     }
 

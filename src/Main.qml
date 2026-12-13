@@ -115,6 +115,15 @@ ApplicationWindow {
                            : qsTr("Stopping in %Ln minutes", "", n)
         case "slept": return qsTr("Paused by the sleep timer")
         case "resumed": return qsTr("Picking up at %1, where you left it").arg(clock(n * 1000))
+        case "speed": return qsTr("Playing at %1").arg(speedText(n / 100))
+        case "loop-start": return qsTr("Passage from %1: press B again where it ends").arg(clock(backend.loopStart))
+        case "loop-set": return n > 0 ? qsTr("Playing %1 to %2, %Ln times", "", n).arg(clock(backend.loopStart)).arg(clock(backend.loopEnd))
+                                      : qsTr("Playing %1 to %2 over and over").arg(clock(backend.loopStart)).arg(clock(backend.loopEnd))
+        case "loop-cleared": return qsTr("Passage let go")
+        case "loop-done": return qsTr("Played the passage %Ln times", "", n)
+        case "repeat-times": return n > 0 ? qsTr("Repeating a track or passage %Ln times", "", n)
+                                          : qsTr("Repeating a track or passage with no end")
+        case "repeat-done": return qsTr("Played this track %Ln times", "", n)
         case "gain": return n === 0 ? qsTr("Volume leveling off")
                           : n === 1 ? qsTr("Leveling each track's volume")
                           : qsTr("Leveling each album's volume")
@@ -134,6 +143,35 @@ ApplicationWindow {
         return backend.replayGain === 1 ? qsTr("Leveling each track's volume (G)")
              : backend.replayGain === 2 ? qsTr("Leveling each album's volume (G)")
              : qsTr("Volume leveling (G)")
+    }
+
+    // A speed as people say it: "1×", "1.25×".
+    function speedText(rate) {
+        void translator.language
+        const hundredths = Math.round(rate * 100)
+        const places = hundredths % 100 === 0 ? 0 : hundredths % 10 === 0 ? 1 : 2
+        return qsTr("%1×").arg(rate.toLocaleString(Qt.locale(), 'f', places))
+    }
+
+    function speedTip() {
+        return backend.speed !== 1 ? qsTr("Playing at %1 ([ slower, ] faster)").arg(speedText(backend.speed))
+                                   : qsTr("Speed ([ slower, ] faster)")
+    }
+
+    function loopTip() {
+        if (backend.loopEnd >= 0)
+            return backend.repeatTimes > 0
+                 ? qsTr("Playing %1 to %2, %Ln times: B lets it go", "", backend.repeatTimes)
+                       .arg(clock(backend.loopStart)).arg(clock(backend.loopEnd))
+                 : qsTr("Playing %1 to %2 over and over: B lets it go").arg(clock(backend.loopStart)).arg(clock(backend.loopEnd))
+        if (backend.loopStart >= 0)
+            return qsTr("From %1: B again where the passage ends").arg(clock(backend.loopStart))
+        return qsTr("Repeat a passage: B where it starts, B where it ends")
+    }
+
+    function timesTip() {
+        return backend.repeatTimes > 0 ? qsTr("Repeating a track or passage %Ln times (Shift+R)", "", backend.repeatTimes)
+                                       : qsTr("Repeating a track or passage with no end (Shift+R)")
     }
 
     function paneCount() {
@@ -327,6 +365,10 @@ ApplicationWindow {
     Shortcut { sequence: "P"; enabled: !win.typing; onActivated: backend.previous() }
     Shortcut { sequence: "S"; enabled: !win.typing; onActivated: backend.shuffle = !backend.shuffle }
     Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.cycleRepeat() }
+    Shortcut { sequence: "Shift+R"; enabled: !win.typing; onActivated: backend.cycleRepeatTimes() }
+    Shortcut { sequence: "B"; enabled: !win.typing; onActivated: backend.markLoop() }
+    Shortcut { sequence: "["; enabled: !win.typing; onActivated: backend.changeSpeed(-1) }
+    Shortcut { sequence: "]"; enabled: !win.typing; onActivated: backend.changeSpeed(1) }
     Shortcut { sequences: ["+", "="]; enabled: !win.typing; onActivated: backend.changeVolume(0.05) }
     Shortcut { sequence: "-"; enabled: !win.typing; onActivated: backend.changeVolume(-0.05) }
     Shortcut { sequence: "M"; enabled: !win.typing; onActivated: backend.muted = !backend.muted }
@@ -1612,11 +1654,18 @@ ApplicationWindow {
                         Layout.maximumWidth: Number.POSITIVE_INFINITY
                     }
 
-                    // Sleep, leveling, the queue, the mini player, and the volume.
+                    // Sleep, leveling, speed and the passage; the queue, the mini
+                    // player, full screen, and the volume. In a narrow bar the
+                    // first four fold into a menu.
                     RowLayout {
+                        id: extras
                         Layout.preferredWidth: bar.rightSide
                         Layout.maximumWidth: bar.rightSide
                         spacing: 2
+                        readonly property bool folded: bar.rightSide < 430
+                        // Something in the menu is on.
+                        readonly property bool busy: backend.sleepMinutes !== 0 || backend.replayGain !== 0
+                                                     || backend.speed !== 1 || backend.loopStart >= 0
 
                         Item { Layout.fillWidth: true }
                         Label {
@@ -1629,6 +1678,7 @@ ApplicationWindow {
                         }
                         IconButton {
                             objectName: "sleepButton"
+                            visible: !extras.folded
                             Layout.preferredWidth: 38
                             glyph: "sleep"
                             size: 17
@@ -1638,12 +1688,77 @@ ApplicationWindow {
                         }
                         IconButton {
                             objectName: "gainButton"
+                            visible: !extras.folded
                             Layout.preferredWidth: 38
                             glyph: "gain"
                             size: 17
                             icon.color: backend.replayGain !== 0 ? theme.accent : win.secondary
                             tip: win.gainTip()
                             onClicked: backend.cycleReplayGain()
+                        }
+                        ToolButton {
+                            objectName: "speedButton"
+                            visible: !extras.folded
+                            Layout.preferredWidth: Math.max(38, implicitWidth)
+                            focusPolicy: Qt.NoFocus
+                            text: win.speedText(backend.speed)
+                            font.pixelSize: win.px(12)
+                            font.bold: backend.speed !== 1
+                            font.features: { "tnum": 1 }
+                            Material.foreground: backend.speed !== 1 ? theme.accent : win.secondary
+                            Material.roundedScale: theme.radius
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: win.speedTip()
+                            onClicked: backend.cycleSpeed()
+                        }
+                        IconButton {
+                            objectName: "loopButton"
+                            visible: !extras.folded
+                            Layout.preferredWidth: 38
+                            glyph: "loop"
+                            size: 18
+                            icon.color: backend.loopStart >= 0 ? theme.accent : win.secondary
+                            tip: win.loopTip()
+                            onClicked: backend.markLoop()
+                        }
+                        IconButton {
+                            objectName: "moreButton"
+                            visible: extras.folded
+                            Layout.preferredWidth: 38
+                            glyph: "more"
+                            size: 18
+                            icon.color: extras.busy ? theme.accent : win.secondary
+                            tip: qsTr("Sleep timer, leveling, speed and passages")
+                            onClicked: more.open()
+
+                            Menu {
+                                id: more
+                                objectName: "moreMenu"
+                                y: -height
+                                Material.roundedScale: theme.radius
+
+                                MenuItem {
+                                    text: win.sleepTip()
+                                    onTriggered: backend.cycleSleep()
+                                }
+                                MenuItem {
+                                    text: win.gainTip()
+                                    onTriggered: backend.cycleReplayGain()
+                                }
+                                MenuItem {
+                                    text: win.speedTip()
+                                    onTriggered: backend.cycleSpeed()
+                                }
+                                MenuItem {
+                                    text: win.loopTip()
+                                    onTriggered: backend.markLoop()
+                                }
+                                MenuItem {
+                                    text: win.timesTip()
+                                    onTriggered: backend.cycleRepeatTimes()
+                                }
+                            }
                         }
                         IconButton {
                             objectName: "queueButton"
@@ -1950,6 +2065,9 @@ ApplicationWindow {
                         { keys: "Menu", action: qsTr("More actions for the selected row") },
                         { keys: "S", action: qsTr("Shuffle") },
                         { keys: "R", action: qsTr("Repeat off, the library, or this track") },
+                        { keys: "Shift R", action: qsTr("How many times a track or passage repeats") },
+                        { keys: "B", action: qsTr("Repeat a passage: where it starts, where it ends, let go") },
+                        { keys: "[ / ]", action: qsTr("Slower or faster") },
                         { keys: "G", action: qsTr("Volume leveling: off, by track, or by album") },
                         { keys: "T", action: qsTr("Sleep timer") },
                         { keys: "+ / −", action: qsTr("Volume up or down") },

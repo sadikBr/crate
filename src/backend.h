@@ -65,6 +65,16 @@ class Backend : public QObject {
     Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY shuffleChanged)
     Q_PROPERTY(int repeat READ repeat WRITE setRepeat NOTIFY repeatChanged)
     Q_PROPERTY(int replayGain READ replayGain WRITE setReplayGain NOTIFY replayGainChanged)
+    // How fast it plays: 1 is as recorded, from half to twice as fast.
+    Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
+    // A passage of the track playing over and over, from A to B, in
+    // milliseconds; -1 while unmarked.
+    Q_PROPERTY(qint64 loopStart READ loopStart NOTIFY loopChanged)
+    Q_PROPERTY(qint64 loopEnd READ loopEnd NOTIFY loopChanged)
+    // How many times "repeat this track" and the passage play, 0 for no end,
+    // and how many times they have so far.
+    Q_PROPERTY(int repeatTimes READ repeatTimes WRITE setRepeatTimes NOTIFY repeatTimesChanged)
+    Q_PROPERTY(int timesPlayed READ timesPlayed NOTIFY loopChanged)
     // 0 when off, -1 to stop at the end of the track, or the minutes chosen.
     Q_PROPERTY(int sleepMinutes READ sleepMinutes NOTIFY sleepChanged)
     Q_PROPERTY(QDateTime sleepEndsAt READ sleepEndsAt NOTIFY sleepChanged)
@@ -142,6 +152,13 @@ public:
     bool shuffle() const { return m_shuffle; }
     int repeat() const { return m_repeat; }
     int replayGain() const { return m_gain; }
+    double speed() const { return m_speed; }
+    qint64 loopStart() const { return m_loopStart; }
+    qint64 loopEnd() const { return m_loopEnd; }
+    int repeatTimes() const { return m_repeatTimes; }
+    int timesPlayed() const { return m_timesPlayed; }
+    static constexpr double slowest = 0.5;
+    static constexpr double fastest = 2.0;
     int sleepMinutes() const { return m_sleepMinutes; }
     QDateTime sleepEndsAt() const { return m_sleepEndsAt; }
     QString problem() const { return m_problem; }
@@ -200,6 +217,17 @@ public:
     Q_INVOKABLE void changeVolume(double by);
     Q_INVOKABLE void cycleRepeat();
     Q_INVOKABLE void cycleReplayGain();
+    // A step slower or faster through the usual speeds, by steps of -1 or 1.
+    Q_INVOKABLE void changeSpeed(int steps);
+    // Through 1, 1.25, 1.5, 2 and 0.75, back to 1.
+    Q_INVOKABLE void cycleSpeed();
+    // Marks A where the track is, then B, then lets the passage go.
+    Q_INVOKABLE void markLoop();
+    Q_INVOKABLE void clearLoop();
+    // Through no end, 2, 3, 5, 7 and 10 times.
+    Q_INVOKABLE void cycleRepeatTimes();
+    // Where playback has got to: the player says, and tests stand in for it.
+    void reachedPosition(qint64 position);
     // Off, 15, 30, 45, 60 minutes, the end of this track, and off again.
     Q_INVOKABLE void cycleSleep();
     Q_INVOKABLE void setSleep(int minutes);
@@ -213,6 +241,8 @@ public:
     void setShuffle(bool shuffle);
     void setRepeat(int repeat);
     void setReplayGain(int gain);
+    void setSpeed(double speed);
+    void setRepeatTimes(int times);
 
     // The current track reached its end.
     void trackFinished();
@@ -236,6 +266,9 @@ signals:
     void shuffleChanged();
     void repeatChanged();
     void replayGainChanged();
+    void speedChanged();
+    void loopChanged();
+    void repeatTimesChanged();
     void sleepChanged();
     void problemChanged();
     // A seek the user asked for, rather than playback moving on; MPRIS
@@ -247,7 +280,9 @@ signals:
     void selectedArtChanged();
     void selectedDurationChanged();
     // Something done that has nothing else to show it, for a brief note:
-    // queued, play-next, copied, sleep, gain, slept, resumed (in seconds).
+    // queued, play-next, copied, sleep, gain, slept, resumed (in seconds),
+    // speed (in hundredths), loop-start, loop-set, loop-cleared, loop-done,
+    // repeat-times (0 for no end), repeat-done.
     void notice(const QString &kind, int count);
 
 private:
@@ -331,6 +366,11 @@ private:
     bool m_shuffle = false;
     int m_repeat = RepeatOff;
     int m_gain = GainOff;
+    double m_speed = 1.0;
+    qint64 m_loopStart = -1;
+    qint64 m_loopEnd = -1;
+    int m_repeatTimes = 0;
+    int m_timesPlayed = 0;
     QString m_problem;
     QString m_problemDetail;
 

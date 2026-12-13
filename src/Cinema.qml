@@ -785,7 +785,7 @@ Rectangle {
                         glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
                         size: cinema.big(21)
                         icon.color: backend.repeat !== 0 ? cinema.tint : cinema.faint
-                        tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
+                        tip: backend.repeat === 2 ? qsTr("Repeating this track (R; Shift+R for how many)")
                            : backend.repeat === 1 ? qsTr("Repeating the library (R)")
                            : qsTr("Repeat (R)")
                         onClicked: backend.cycleRepeat()
