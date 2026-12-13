@@ -1,5 +1,7 @@
 #pragma once
 
+#include <functional>
+
 #include <QAbstractListModel>
 #include <QList>
 #include <QSet>
@@ -52,8 +54,13 @@ QString folderArt(const QString &folder);
 // folder of an album, as long as that is still inside the library.
 QString trackArt(const QString &track, const QString &libraryRoot);
 // A library's picture: its own folder's, or the first one in its
-// sub-libraries, looking at no more than a few dozen folders.
-QString libraryArt(const LibraryTree &tree, int node);
+// sub-libraries, looking at no more than a few dozen folders. When none has
+// a picture file, what embedded gives for its first track, if it is given.
+QString libraryArt(const LibraryTree &tree, int node,
+                   const std::function<QString(const QString &track)> &embedded = {});
+// The track a library starts with: its own first, or its first
+// sub-library's, breadth first.
+QString firstTrack(const LibraryTree &tree, int node);
 } // namespace Library
 
 // The tree as a flat list of the rows that are showing: a row's sub-libraries
@@ -70,6 +77,11 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+
+    // Where a library with no picture file finds one in its first track.
+    void setEmbeddedArt(std::function<QString(const QString &track)> embedded) { m_embedded = std::move(embedded); }
+    // Looks again for the pictures of the libraries that had none.
+    void refreshArt();
 
     // Keeps the folders that were expanded open; the root starts open.
     void setTree(const LibraryTree &tree, const QSet<QString> &expanded = {});
@@ -104,6 +116,7 @@ private:
     QList<bool> m_expanded;
     // Each library's picture, looked for the first time its row shows.
     mutable QHash<int, QString> m_art;
+    std::function<QString(const QString &track)> m_embedded;
     QList<int> m_rows;
 };
 

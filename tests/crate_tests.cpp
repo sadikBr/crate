@@ -21,6 +21,7 @@
 #include <cmath>
 
 #include "backend.h"
+#include "embeddedcovers.h"
 #include "folderpicker.h"
 #include "textsize.h"
 #include "trackinfo.h"
@@ -206,6 +207,19 @@ QString fakeProbe(const QString &directory) {
                        "if [ -f \"$f.json\" ]; then cat \"$f.json\"; exit; fi\n"
                        "[ -f \"$f.len\" ] || exit 1\n"
                        "printf '{\"format\":{\"duration\":\"%s\"}}' \"$(cat \"$f.len\")\"\n");
+        QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    }
+    return command;
+}
+
+// An ffmpeg that gives "<track>.pic" as the track's embedded picture, fails
+// for a track without one, and counts its calls.
+QString fakeFfmpeg(const QString &directory) {
+    const QString command = directory + "/ffmpeg";
+    if (!QFile::exists(command)) {
+        write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/pictures'\n"
+                       "while [ \"$1\" != -i ]; do shift; done; in=\"$2\"\nfor out; do :; done\n"
+                       "[ -f \"$in.pic\" ] || exit 1\ncp \"$in.pic\" \"$out\"\n");
         QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
     }
     return command;
@@ -820,6 +834,81 @@ private slots:
         // A search shows no cards.
         backend.setFilter("song");
         QVERIFY(backend.cards().isEmpty());
+    }
+
+    void aTracksPictureStandsInForAMissingCover() {
+        QTemporaryDir dir;
+        const QString music = dir.filePath("Music");
+        QVERIFY(QDir().mkpath(music + "/Pictured") && QDir().mkpath(music + "/Plain"));
+        QVERIFY(write(music + "/Pictured/1 One.mp3", "x"));
+        QVERIFY(write(music + "/Pictured/2 Two.mp3", "x"));
+        QImage picture(40, 30, QImage::Format_RGB32);
+        picture.fill(Qt::red);
+        QVERIFY(picture.save(music + "/Pictured/1 One.mp3.pic", "JPEG"));
+        QVERIFY(write(music + "/Plain/1 Bare.mp3", "x"));
+        const QString ffmpeg = fakeFfmpeg(dir.path());
+        const QString pictured = music + "/Pictured/1 One.mp3";
+        const QString bare = music + "/Plain/1 Bare.mp3";
+
+        {
+            EmbeddedCovers covers(ffmpeg, dir.filePath("covers"));
+            QSignalSpy found(&covers, &EmbeddedCovers::found);
+            // Not taken yet: nothing now, and found() once it is.
+            QVERIFY(covers.cover(pictured).isEmpty());
+            QVERIFY(covers.cover(bare).isEmpty());
+            QTRY_COMPARE(found.size(), 1);
+            QCOMPARE(found.at(0).at(0).toString(), pictured);
+            QTRY_VERIFY(!covers.busy());
+            const QString file = covers.cover(pictured);
+            QVERIFY(QImage(file).size() == QSize(40, 30));
+            QVERIFY(covers.cover(bare).isEmpty());
+            QCOMPARE(lines(dir.filePath("pictures")), 2);
+        }
+        {
+            // Each is taken once, the one without a picture included.
+            EmbeddedCovers covers(ffmpeg, dir.filePath("covers"));
+            QVERIFY(!covers.cover(pictured).isEmpty());
+            QVERIFY(covers.cover(bare).isEmpty());
+            QVERIFY(!covers.busy());
+            QCOMPARE(lines(dir.filePath("pictures")), 2);
+            // A track that changes is asked again.
+            QVERIFY(write(bare, "changed"));
+            QVERIFY(covers.cover(bare).isEmpty());
+            QTRY_VERIFY(!covers.busy());
+            QCOMPARE(lines(dir.filePath("pictures")), 3);
+        }
+        {
+            // Without ffmpeg there is just no picture.
+            EmbeddedCovers covers(dir.filePath("no-ffmpeg"), dir.filePath("other"));
+            QVERIFY(covers.cover(pictured).isEmpty());
+            QTRY_VERIFY(!covers.busy());
+            QVERIFY(covers.cover(pictured).isEmpty());
+        }
+
+        // A library without a cover file shows its first track's picture,
+        // on its card and in the list, once it has been taken.
+        QVERIFY(QDir(dir.filePath("covers")).removeRecursively());
+        Backend::Options options{dir.filePath("crate.conf"), nullptr, false, dir.filePath("art"),
+                                 fakeProbe(dir.path()), dir.filePath("cache")};
+        options.ffmpeg = ffmpeg;
+        Backend backend(options);
+        backend.openLibrary(music);
+        QTRY_VERIFY(!backend.scanning());
+        QCOMPARE(backend.cards().size(), 2);
+        const auto cardArt = [&](int card) { return backend.cards().at(card).toMap().value("art").toString(); };
+        QTRY_VERIFY(!cardArt(0).isEmpty());
+        QVERIFY(QImage(QUrl(cardArt(0)).toLocalFile()).size() == QSize(40, 30));
+        QTRY_VERIFY(!backend.covers()->busy());
+        QVERIFY(cardArt(1).isEmpty());
+        const QString art = cardArt(0);
+        const int row = backend.libraries()->rowOfPath(music + "/Pictured");
+        QTRY_COMPARE(backend.libraries()->data(backend.libraries()->index(row), LibraryModel::ArtRole).toString(), art);
+        // The whole library takes it too, from its first track.
+        QTRY_COMPARE(backend.selectedArtUrl(), art);
+        backend.selectFolder(music + "/Plain");
+        QVERIFY(backend.selectedArtUrl().isEmpty());
+        backend.selectFolder(music + "/Pictured");
+        QCOMPARE(backend.selectedArtUrl(), art);
     }
 
     void backendKeepsFavoritesAndWhatPlayed() {

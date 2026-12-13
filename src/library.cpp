@@ -172,7 +172,21 @@ QString Library::trackArt(const QString &track, const QString &libraryRoot) {
     return {};
 }
 
-QString Library::libraryArt(const LibraryTree &tree, int node) {
+QString Library::firstTrack(const LibraryTree &tree, int node) {
+    if (node < 0 || node >= tree.size())
+        return {};
+    QList<int> queue{node};
+    while (!queue.isEmpty()) {
+        const int next = queue.takeFirst();
+        if (!tree[next].files.isEmpty())
+            return tree[next].files.first();
+        queue << tree[next].children;
+    }
+    return {};
+}
+
+QString Library::libraryArt(const LibraryTree &tree, int node,
+                            const std::function<QString(const QString &track)> &embedded) {
     if (node < 0 || node >= tree.size())
         return {};
     // Breadth first, so an artist shows their first album's cover rather
@@ -184,7 +198,7 @@ QString Library::libraryArt(const LibraryTree &tree, int node) {
             return art;
         queue << tree[next].children;
     }
-    return {};
+    return embedded ? embedded(firstTrack(tree, node)) : QString();
 }
 
 LibraryTree Library::scan(const QString &root, QStringList *folders) {
@@ -237,7 +251,7 @@ QVariant LibraryModel::data(const QModelIndex &index, int role) const {
     case ArtRole: {
         auto it = m_art.constFind(node);
         if (it == m_art.cend()) {
-            const QString art = Library::libraryArt(m_tree, node);
+            const QString art = Library::libraryArt(m_tree, node, m_embedded);
             it = m_art.insert(node, art.isEmpty() ? QString() : QUrl::fromLocalFile(art).toString());
         }
         return *it;
@@ -250,6 +264,20 @@ QHash<int, QByteArray> LibraryModel::roleNames() const {
     return {{NameRole, "name"},           {DepthRole, "depth"},       {CountRole, "trackCount"},
             {HasChildrenRole, "hasChildren"}, {ExpandedRole, "expanded"}, {PathRole, "path"},
             {ArtRole, "art"}};
+}
+
+void LibraryModel::refreshArt() {
+    bool changed = false;
+    for (auto it = m_art.begin(); it != m_art.end();) {
+        if (it->isEmpty()) {
+            it = m_art.erase(it);
+            changed = true;
+        } else {
+            ++it;
+        }
+    }
+    if (changed && !m_rows.isEmpty())
+        emit dataChanged(index(0), index(int(m_rows.size()) - 1), {ArtRole});
 }
 
 void LibraryModel::setTree(const LibraryTree &tree, const QSet<QString> &expanded) {

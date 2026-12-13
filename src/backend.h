@@ -17,6 +17,7 @@ class FolderPicker;
 class QAudioOutput;
 class QMediaPlayer;
 class TrackInfo;
+class EmbeddedCovers;
 
 // The library, the selected sub-library's tracks, the queue, and the player.
 class Backend : public QObject {
@@ -108,6 +109,10 @@ public:
         // from PATH and ~/.cache/crate when empty.
         QString ffprobe;
         QString cacheDirectory;
+        // The ffmpeg that takes the pictures embedded in tracks, for
+        // libraries with no picture file; the one beside ffprobe, or from
+        // PATH, when empty.
+        QString ffmpeg;
     };
 
     explicit Backend(QObject *parent = nullptr) : Backend(Options{}, parent) {}
@@ -121,6 +126,7 @@ public:
     TrackModel *tracks() { return &m_tracks; }
     QueueModel *upNext() { return m_upNext; }
     TrackInfo *info() { return m_info; }
+    EmbeddedCovers *covers() { return m_covers; }
     int selectedLibrary() const { return m_selected; }
     QString selectedName() const;
     QString selectedPath() const;
@@ -288,6 +294,9 @@ signals:
 private:
     void scanFinished();
     void showSelectedTracks();
+    // A library's picture, its first track's embedded one when it has no file.
+    QString artOf(int node);
+    void refreshCovers();
     void setView(int view);
     // The node of exactly this folder, or -1.
     int nodeOfPath(const QString &path) const;
@@ -324,6 +333,7 @@ private:
     FolderPicker *m_picker = nullptr;
     bool m_audio = true;
     TrackInfo *m_info = nullptr;
+    EmbeddedCovers *m_covers = nullptr;
 
     QString m_libraryPath;
     bool m_scanning = false;
@@ -343,6 +353,7 @@ private:
     qint64 m_selectedDuration = -1;
     // Totals the library's length once a burst of lengths has come in.
     QTimer m_totalSoon;
+    QTimer m_coversSoon;
     QString m_selectedArt;
 
     PlayQueue m_queue;

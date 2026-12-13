@@ -28,6 +28,7 @@
 #include <limits>
 
 #include "folderpicker.h"
+#include "embeddedcovers.h"
 #include "trackinfo.h"
 
 namespace {
@@ -96,6 +97,17 @@ Backend::Backend(const Options &options, QObject *parent)
         }
     });
     connect(m_info, &TrackInfo::missingTool, this, [this] { setProblem("ffprobe-missing"); });
+
+    const QString ffmpeg = !options.ffmpeg.isEmpty()   ? options.ffmpeg
+                           : !options.ffprobe.isEmpty() ? QFileInfo(options.ffprobe).absolutePath() + "/ffmpeg"
+                                                        : QString();
+    m_covers = new EmbeddedCovers(ffmpeg, cache + "/covers", this);
+    m_libraries.setEmbeddedArt([this](const QString &track) { return m_covers->cover(track); });
+    // Pictures come in a few at a time; the cards change once they settle.
+    m_coversSoon.setSingleShot(true);
+    m_coversSoon.setInterval(150);
+    connect(&m_coversSoon, &QTimer::timeout, this, &Backend::refreshCovers);
+    connect(m_covers, &EmbeddedCovers::found, this, [this] { m_coversSoon.start(); });
 
     connect(&m_scan, &QFutureWatcher<ScanResult>::finished, this, &Backend::scanFinished);
 
@@ -329,10 +341,38 @@ void Backend::scanFinished() {
     emit scanningChanged();
 }
 
+QString Backend::artOf(int node) {
+    return Library::libraryArt(m_libraries.tree(), node, [this](const QString &track) { return m_covers->cover(track); });
+}
+
+void Backend::refreshCovers() {
+    m_libraries.refreshArt();
+    const int node = m_libraries.nodeAt(m_selected);
+    const QString art = m_view == ViewLibrary ? artOf(node) : QString();
+    if (art != m_selectedArt) {
+        m_selectedArt = art;
+        emit selectedArtChanged();
+    }
+    bool changed = false;
+    for (QVariant &card : m_cards) {
+        QVariantMap map = card.toMap();
+        if (!map.value("art").toString().isEmpty())
+            continue;
+        const QString cover = artOf(nodeOfPath(map.value("path").toString()));
+        if (cover.isEmpty())
+            continue;
+        map["art"] = QUrl::fromLocalFile(cover).toString();
+        card = map;
+        changed = true;
+    }
+    if (changed)
+        emit cardsChanged();
+}
+
 void Backend::showSelectedTracks() {
     const LibraryTree &tree = m_libraries.tree();
     const int node = m_libraries.nodeAt(m_selected);
-    const QString art = m_view == ViewLibrary ? Library::libraryArt(tree, node) : QString();
+    const QString art = m_view == ViewLibrary ? artOf(node) : QString();
     if (art != m_selectedArt) {
         m_selectedArt = art;
         emit selectedArtChanged();
@@ -379,7 +419,7 @@ void Backend::showSelectedTracks() {
         m_tracks.setTracks(base, paths);
         m_info->request(paths);
         for (const int library : std::as_const(cardNodes)) {
-            const QString cover = Library::libraryArt(tree, library);
+            const QString cover = artOf(library);
             cards << QVariantMap{{"name", tree[library].name},
                                  {"path", tree[library].path},
                                  {"art", cover.isEmpty() ? QString() : QUrl::fromLocalFile(cover).toString()},
