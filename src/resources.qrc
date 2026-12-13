@@ -13,6 +13,7 @@
         <file alias="NavEntry.qml">NavEntry.qml</file>
         <file alias="Cinema.qml">Cinema.qml</file>
         <file alias="crate.svg">../share/crate.svg</file>
+        <file alias="grain.png">grain.png</file>
         <file alias="icons/chevron.svg">icons/chevron.svg</file>
         <file alias="icons/close.svg">icons/close.svg</file>
         <file alias="icons/folder.svg">icons/folder.svg</file>

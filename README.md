@@ -17,7 +17,7 @@ Crate plays a folder of music. The folder you point it at is your library, and e
 - Volume leveling with ReplayGain tags (and Opus's R128 ones), by track or by album (G). The next track is loaded before the playing one ends, so albums play through with no gap.
 - A sleep timer (T): 15, 30, 45 or 60 minutes, fading the music out, or the end of the current track.
 - A mini player (Ctrl+M): just the cover, the track and the controls, in a small window.
-- Full screen (F11, or the button in the bar): only what's playing, with its cover large over a slow, deep blur of itself, its name, what plays next, and the controls. While the music plays and the pointer rests, the controls and the pointer fade away. ↑ / ↓ turn the volume, and Escape (or a double-click) goes back.
+- Full screen (F11, or the button in the bar): only what's playing, like a film's title card between black bars. The cover floats large and leans after the pointer, spread dark and soft behind everything, and the view takes its color from it. The name is set big beside it, with the progress, the controls, the time, and what plays next. While the music plays and the pointer rests, the controls and the pointer fade, leaving a line of progress. ↑ / ↓ turn the volume, and Escape (or a double-click) goes back.
 - Shows album art: a `cover`, `folder` or `front` picture beside the tracks (or in an `Artwork`, `Scans` or `Covers` folder), shared with an album's disc folders, or the picture inside the file.
 - Natural order, so `2 Song` comes before `10 Song`. Hidden files are skipped, and folders with no audio anywhere below them (artwork, scans) stay out of the tree.
 - Watches the library, so music copied in appears without a rescan.

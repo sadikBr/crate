@@ -3,11 +3,13 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
+import QtQuick.Shapes
 
-// The playing track alone, filling the screen: its cover large over a slow,
-// deep blur of itself, its name, and the controls. While the music plays and
-// the pointer rests, everything but the cover, the name and the progress
-// steps back, and so does the pointer.
+// The playing track alone, full screen, like a film's title card: the cover
+// spread dark behind everything and floating large in front, lit in its own
+// colors, with the name set big beside it, between black bars. While the
+// music plays and the pointer rests, the controls and the pointer leave the
+// picture to the cover, the name and a line of progress.
 Rectangle {
     id: cinema
 
@@ -20,16 +22,44 @@ Rectangle {
     signal closeRequested()
 
     property bool idle: false
-    readonly property bool wide: width > height * 1.15
-    readonly property color secondary: theme.colors.dark_foreground || Qt.alpha(theme.foreground, 0.6)
-    readonly property int margin: px(wide ? 72 : 40)
-    readonly property real coverSize: wide ? Math.max(px(200), Math.min(height * 0.56, (width - margin * 2) * 0.42, 720))
-                                           : Math.max(px(160), Math.min(width - margin * 2, height * 0.4, 560))
-    readonly property real infoWidth: wide ? Math.min(big(600), width - margin * 2 - coverSize - stage.columnSpacing)
-                                           : Math.min(width - margin * 2, big(560))
-    readonly property real chrome: idle ? 0 : 1
-    // The cover, the name and the controls grow with a big screen.
-    readonly property real zoom: Math.max(1, Math.min(1.6, height / 900))
+    // 0 to 1 as the view opens; each part comes in over its own stretch.
+    property real reveal: 0
+    // 0 to 1 as a new track's name comes in.
+    property real arrival: 1
+    // The pointer across the screen, -1 to 1, which the cover leans toward.
+    property real leanX: 0
+    property real leanY: 0
+
+    readonly property bool wide: width > height * 1.2
+    readonly property real zoom: Math.max(1, Math.min(1.7, height / 900))
+    readonly property real bars: Math.max(px(56), Math.round(height * 0.075))
+    readonly property real margin: Math.round(width * (wide ? 0.07 : 0.08))
+    // The picture between the bars.
+    readonly property real pictureHeight: height - bars * 2
+    readonly property real coverSize: wide ? Math.min(pictureHeight * 0.74, width * 0.36)
+                                           : Math.max(px(120), Math.min(width - margin * 2, big(520),
+                                                 pictureHeight * 0.88 - gap - credits.implicitHeight))
+    // Between the cover and the name, one above the other.
+    readonly property real gap: big(36)
+    // The cover and the name together, centered in the picture.
+    readonly property real stackTop: bars + Math.max(big(16), (pictureHeight - coverSize - gap - credits.implicitHeight) / 2)
+    readonly property real textWidth: wide ? width - margin * 2 - coverSize - width * 0.06
+                                           : Math.min(width - margin * 2, big(620))
+
+    // The cover's most vivid color, made bright enough to read on the dark;
+    // the theme's accent when there's no cover or it has no color.
+    property color found: theme.accent
+    // How light the cover is overall, 0 to 1: a pale one is dimmed more
+    // behind the text.
+    property real coverLightness: 0.4
+    Behavior on coverLightness { NumberAnimation { duration: 900 } }
+    readonly property color tint: Qt.hsla(found.hslHue, Math.max(0.45, Math.min(0.85, found.hslSaturation)),
+                                          Math.max(0.6, Math.min(0.72, found.hslLightness)), 1)
+    Behavior on found { ColorAnimation { duration: 900 } }
+
+    readonly property color ink: "#f4f1ec"
+    readonly property color dim: Qt.alpha(ink, 0.62)
+    readonly property color faint: Qt.alpha(ink, 0.4)
 
     function px(n) {
         return Math.round(n * textSize.scale)
@@ -37,6 +67,11 @@ Rectangle {
 
     function big(n) {
         return Math.round(n * textSize.scale * zoom)
+    }
+
+    // Where v is from a to b, as 0 to 1.
+    function stage(v, a, b) {
+        return Math.max(0, Math.min(1, (v - a) / (b - a)))
     }
 
     function clock(ms) {
@@ -63,13 +98,37 @@ Rectangle {
         rest.restart()
     }
 
-    color: theme.background
+    color: "black"
     opacity: shown ? 1 : 0
     visible: opacity > 0
     clip: true
-    Behavior on opacity { NumberAnimation { duration: 320; easing.type: Easing.OutCubic } }
+    Behavior on opacity { NumberAnimation { duration: 260; easing.type: Easing.OutCubic } }
 
-    onShownChanged: if (shown) wake()
+    onShownChanged: {
+        if (shown) {
+            reveal = 0
+            opening.restart()
+            wake()
+        }
+    }
+    NumberAnimation {
+        id: opening
+        target: cinema
+        property: "reveal"
+        from: 0
+        to: 1
+        duration: 1300
+        easing.type: Easing.OutCubic
+    }
+    NumberAnimation {
+        id: arriving
+        target: cinema
+        property: "arrival"
+        from: 0
+        to: 1
+        duration: 700
+        easing.type: Easing.OutCubic
+    }
 
     Timer {
         id: rest
@@ -79,14 +138,32 @@ Rectangle {
     }
     Connections {
         target: backend
-        function onCurrentChanged() { cinema.wake() }
+        function onCurrentChanged() {
+            cinema.wake()
+            if (cinema.visible)
+                arriving.restart()
+        }
         function onPlayingChanged() { cinema.wake() }
     }
 
-    // Any movement wakes the controls; the pointer hides with them.
+    // Any movement wakes the controls, and the cover leans after the
+    // pointer; the pointer hides with the controls.
     HoverHandler {
         cursorShape: cinema.idle ? Qt.BlankCursor : Qt.ArrowCursor
-        onPointChanged: cinema.wake()
+        // Moving pictures send hover events of their own; only the pointer
+        // really moving counts.
+        property point last: Qt.point(-1, -1)
+        onPointChanged: {
+            const at = point.scenePosition
+            if (Math.abs(at.x - last.x) < 2 && Math.abs(at.y - last.y) < 2)
+                return
+            last = at
+            cinema.wake()
+            if (cinema.width > 0 && cinema.height > 0) {
+                cinema.leanX = point.position.x / cinema.width * 2 - 1
+                cinema.leanY = point.position.y / cinema.height * 2 - 1
+            }
+        }
     }
     MouseArea {
         anchors.fill: parent
@@ -94,11 +171,68 @@ Rectangle {
         onDoubleClicked: cinema.closeRequested()
     }
 
-    // The cover, blurred to a wash of its colors, drifting slowly; a new
-    // cover fades in over the last one.
+    // Reads the cover's colors from a small copy of it.
+    Canvas {
+        id: sampler
+        width: 24
+        height: 24
+        opacity: 0.01
+        z: -1
+        property string source: backend.artUrl
+        onSourceChanged: {
+            if (source === "") {
+                cinema.found = theme.accent
+                cinema.coverLightness = 0.4
+            }
+            else if (isImageLoaded(source))
+                requestPaint()
+            else
+                loadImage(source)
+        }
+        onImageLoaded: requestPaint()
+        Component.onCompleted: if (source !== "") loadImage(source)
+        onPaint: {
+            if (source === "" || !isImageLoaded(source))
+                return
+            const context = getContext("2d")
+            context.clearRect(0, 0, width, height)
+            context.drawImage(source, 0, 0, width, height)
+            const data = context.getImageData(0, 0, width, height).data
+            // Hues add as directions, each weighed by how vivid it is, so
+            // a white or gray cover gives no color of its own.
+            let x = 0, y = 0, weight = 0, saturation = 0, lightness = 0, overall = 0
+            for (let i = 0; i < data.length; i += 4) {
+                const c = Qt.rgba(data[i] / 255, data[i + 1] / 255, data[i + 2] / 255, 1)
+                const s = c.hslSaturation, l = c.hslLightness
+                overall += l
+                const w = s * s * Math.max(0, 1 - Math.abs(l - 0.5) * 2)
+                if (c.hslHue < 0 || w <= 0)
+                    continue
+                const angle = c.hslHue * Math.PI * 2
+                x += Math.cos(angle) * w
+                y += Math.sin(angle) * w
+                weight += w
+                saturation += s * w
+                lightness += l * w
+            }
+            cinema.coverLightness = overall / (data.length / 4)
+            if (weight < data.length / 4 * 0.02) {
+                cinema.found = theme.accent
+                return
+            }
+            let hue = Math.atan2(y, x) / (Math.PI * 2)
+            if (hue < 0)
+                hue += 1
+            cinema.found = Qt.hsla(hue, saturation / weight, lightness / weight, 1)
+        }
+    }
+
+    // The cover, spread across the screen, dark and soft, drifting slowly;
+    // a new cover fades in over the last one.
     Item {
         id: backdrop
         anchors.fill: parent
+        opacity: cinema.stage(cinema.reveal, 0, 0.6)
 
         property bool first: true
 
@@ -121,7 +255,7 @@ Rectangle {
             anchors.fill: drift
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
-            sourceSize: Qt.size(96, 96)
+            sourceSize: Qt.size(40, 40)
             visible: false
         }
         Image {
@@ -129,28 +263,24 @@ Rectangle {
             anchors.fill: drift
             fillMode: Image.PreserveAspectCrop
             asynchronous: true
-            sourceSize: Qt.size(96, 96)
+            sourceSize: Qt.size(40, 40)
             visible: false
         }
 
         Item {
             id: drift
-            anchors.centerIn: parent
-            width: parent.width * 1.25
-            height: parent.height * 1.25
-            transformOrigin: Item.Center
+            x: (parent.width - width) / 2 - cinema.leanX * parent.width * 0.012
+            y: (parent.height - height) / 2 - cinema.leanY * parent.height * 0.012
+            width: parent.width * 1.2
+            height: parent.height * 1.2
+            Behavior on x { SmoothedAnimation { velocity: 60 } }
+            Behavior on y { SmoothedAnimation { velocity: 60 } }
 
             SequentialAnimation on scale {
                 running: cinema.visible && backend.playing
                 loops: Animation.Infinite
-                NumberAnimation { from: 1; to: 1.14; duration: 24000; easing.type: Easing.InOutSine }
-                NumberAnimation { from: 1.14; to: 1; duration: 24000; easing.type: Easing.InOutSine }
-            }
-            SequentialAnimation on rotation {
-                running: cinema.visible && backend.playing
-                loops: Animation.Infinite
-                NumberAnimation { from: -2; to: 2; duration: 31000; easing.type: Easing.InOutSine }
-                NumberAnimation { from: 2; to: -2; duration: 31000; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 1; to: 1.12; duration: 28000; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 1.12; to: 1; duration: 28000; easing.type: Easing.InOutSine }
             }
 
             MultiEffect {
@@ -158,389 +288,669 @@ Rectangle {
                 source: firstArt
                 autoPaddingEnabled: false
                 blurEnabled: true
-                blur: 1.0
+                blur: 1
                 blurMax: 64
-                saturation: 0.35
-                opacity: backdrop.first && firstArt.status === Image.Ready && firstArt.source != "" ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 900; easing.type: Easing.InOutQuad } }
+                blurMultiplier: 1
+                saturation: 0.15
+                brightness: -0.18
+                opacity: backdrop.first && firstArt.status === Image.Ready && firstArt.source != "" ? 0.85 : 0
+                Behavior on opacity { NumberAnimation { duration: 1200; easing.type: Easing.InOutQuad } }
             }
             MultiEffect {
                 anchors.fill: parent
                 source: secondArt
                 autoPaddingEnabled: false
                 blurEnabled: true
-                blur: 1.0
+                blur: 1
                 blurMax: 64
-                saturation: 0.35
-                opacity: !backdrop.first && secondArt.status === Image.Ready && secondArt.source != "" ? 1 : 0
-                Behavior on opacity { NumberAnimation { duration: 900; easing.type: Easing.InOutQuad } }
+                blurMultiplier: 1
+                saturation: 0.15
+                brightness: -0.18
+                opacity: !backdrop.first && secondArt.status === Image.Ready && secondArt.source != "" ? 0.85 : 0
+                Behavior on opacity { NumberAnimation { duration: 1200; easing.type: Easing.InOutQuad } }
             }
         }
 
-        // A veil in the theme's background, deeper at the edges, so the
-        // text reads over any cover.
-        Rectangle {
-            anchors.fill: parent
-            color: Qt.alpha(theme.background, theme.light ? 0.42 : 0.5)
-        }
-        Rectangle {
-            anchors.fill: parent
-            gradient: Gradient {
-                GradientStop { position: 0.0; color: Qt.alpha(theme.background, 0.55) }
-                GradientStop { position: 0.22; color: Qt.alpha(theme.background, 0) }
-                GradientStop { position: 0.7; color: Qt.alpha(theme.background, 0) }
-                GradientStop { position: 1.0; color: Qt.alpha(theme.background, 0.75) }
+        // Two slow lights in the cover's color, which keep the picture
+        // alive with no cover at all.
+        Repeater {
+            model: 2
+            delegate: Item {
+                id: light
+                required property int index
+                readonly property real size: Math.max(cinema.width, cinema.height) * (index === 0 ? 0.62 : 0.5)
+                width: size
+                height: size
+                x: (index === 0 ? cinema.width * 0.62 : -cinema.width * 0.05) + driftX
+                y: (index === 0 ? -cinema.height * 0.2 : cinema.height * 0.45) + driftY
+                property real driftX: 0
+                property real driftY: 0
+                opacity: (cinema.wide || index === 0 ? 0.32 : 0.22) * glow
+                property real glow: 1
+
+                SequentialAnimation on driftX {
+                    running: cinema.visible && backend.playing
+                    loops: Animation.Infinite
+                    NumberAnimation { to: cinema.width * (light.index === 0 ? -0.08 : 0.1); duration: 19000 + light.index * 7000; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 0; duration: 19000 + light.index * 7000; easing.type: Easing.InOutSine }
+                }
+                SequentialAnimation on driftY {
+                    running: cinema.visible && backend.playing
+                    loops: Animation.Infinite
+                    NumberAnimation { to: cinema.height * (light.index === 0 ? 0.12 : -0.1); duration: 23000 + light.index * 5000; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 0; duration: 23000 + light.index * 5000; easing.type: Easing.InOutSine }
+                }
+                SequentialAnimation on glow {
+                    running: cinema.visible && backend.playing
+                    loops: Animation.Infinite
+                    NumberAnimation { to: 0.7; duration: 5200 + light.index * 1300; easing.type: Easing.InOutSine }
+                    NumberAnimation { to: 1; duration: 5200 + light.index * 1300; easing.type: Easing.InOutSine }
+                }
+
+                Rectangle {
+                    id: orb
+                    anchors.fill: parent
+                    radius: width / 2
+                    color: cinema.tint
+                    visible: false
+                }
+                MultiEffect {
+                    anchors.fill: parent
+                    source: orb
+                    autoPaddingEnabled: true
+                    blurEnabled: true
+                    blur: 1
+                    blurMax: 64
+                    blurMultiplier: 4
+                }
             }
         }
+
+        // Pale covers dim further, so the text always reads.
         Rectangle {
             anchors.fill: parent
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0.0; color: Qt.alpha(theme.background, 0.4) }
-                GradientStop { position: 0.25; color: Qt.alpha(theme.background, 0) }
-                GradientStop { position: 0.75; color: Qt.alpha(theme.background, 0) }
-                GradientStop { position: 1.0; color: Qt.alpha(theme.background, 0.4) }
+            color: "black"
+            opacity: Math.max(0, cinema.coverLightness - 0.35) * 1.1
+        }
+
+        // Darker toward the edges, like a lens.
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: RadialGradient {
+                    centerX: cinema.width / 2
+                    centerY: cinema.height * 0.48
+                    centerRadius: Math.max(cinema.width, cinema.height) * 0.75
+                    focalX: centerX
+                    focalY: centerY
+                    GradientStop { position: 0.0; color: Qt.rgba(0, 0, 0, 0.18) }
+                    GradientStop { position: 0.55; color: Qt.rgba(0, 0, 0, 0.42) }
+                    GradientStop { position: 1.0; color: Qt.rgba(0, 0, 0, 0.88) }
+                }
+                startX: 0; startY: 0
+                PathLine { x: cinema.width; y: 0 }
+                PathLine { x: cinema.width; y: cinema.height }
+                PathLine { x: 0; y: cinema.height }
+                PathLine { x: 0; y: 0 }
+            }
+        }
+        // Grain, as on film.
+        Image {
+            anchors.fill: parent
+            source: "qrc:/grain.png"
+            fillMode: Image.Tile
+            opacity: 0.045
+            smooth: false
+        }
+    }
+
+    // The cover, large and floating, leaning a little after the pointer,
+    // lit from behind in its own colors. It settles back while paused.
+    Item {
+        id: coverBox
+        width: cinema.coverSize
+        height: cinema.coverSize
+        x: cinema.wide ? cinema.width - cinema.margin - width : (cinema.width - width) / 2
+        y: cinema.wide ? cinema.bars + (cinema.pictureHeight - height) / 2 : cinema.stackTop
+        opacity: cinema.stage(cinema.reveal, 0.15, 0.6)
+        antialiasing: true
+        scale: (backend.playing ? 1 : 0.94) * (0.9 + 0.1 * cinema.stage(cinema.reveal, 0.15, 0.8))
+        Behavior on scale { NumberAnimation { duration: 600; easing.type: Easing.OutBack; easing.overshoot: 1.1 } }
+
+        transform: Rotation {
+            origin.x: coverBox.width / 2
+            origin.y: coverBox.height / 2
+            axis { x: 0; y: 1; z: 0 }
+            angle: (cinema.wide ? -7 : 0) + cinema.leanX * 5
+            Behavior on angle { SmoothedAnimation { velocity: 8 } }
+        }
+
+        MultiEffect {
+            anchors.centerIn: parent
+            width: parent.width * 0.9
+            height: parent.height * 0.9
+            source: glowArt
+            autoPaddingEnabled: true
+            blurEnabled: true
+            blur: 1.0
+            blurMax: 64
+            blurMultiplier: 3
+            saturation: 0.7
+            brightness: 0.12
+            opacity: glowArt.status === Image.Ready && backend.artUrl !== "" ? 0.85 : 0
+            Behavior on opacity { NumberAnimation { duration: 700 } }
+        }
+        Image {
+            id: glowArt
+            anchors.fill: parent
+            source: backend.artUrl
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
+            sourceSize: Qt.size(64, 64)
+            visible: false
+        }
+        // With no cover, a light in the theme's color takes the glow's place.
+        Rectangle {
+            id: plainGlow
+            anchors.fill: parent
+            radius: width / 2
+            color: cinema.tint
+            visible: false
+        }
+        MultiEffect {
+            anchors.centerIn: parent
+            width: parent.width * 0.8
+            height: parent.height * 0.8
+            source: plainGlow
+            autoPaddingEnabled: true
+            blurEnabled: true
+            blur: 1
+            blurMax: 64
+            blurMultiplier: 3
+            opacity: backend.artUrl === "" ? 0.45 : 0
+        }
+
+        Item {
+            id: art
+            anchors.fill: parent
+
+            layer.enabled: true
+            layer.smooth: true
+            layer.effect: MultiEffect {
+                shadowEnabled: true
+                shadowColor: "black"
+                shadowBlur: 1.0
+                shadowOpacity: 0.7
+                shadowVerticalOffset: cinema.big(26)
+                shadowScale: 0.98
+            }
+
+            CoverArt {
+                objectName: "cinemaArt"
+                anchors.fill: parent
+                source: backend.artUrl
+                radius: theme.radius > 0 ? Math.max(theme.radius, 12) : 0
+            }
+            // A sheen across the top, as on glass.
+            Rectangle {
+                anchors.fill: parent
+                radius: theme.radius > 0 ? Math.max(theme.radius, 12) : 0
+                gradient: Gradient {
+                    GradientStop { position: 0.0; color: Qt.rgba(1, 1, 1, 0.12) }
+                    GradientStop { position: 0.35; color: Qt.rgba(1, 1, 1, 0) }
+                }
+                border.color: Qt.rgba(1, 1, 1, 0.1)
+                border.width: 1
             }
         }
     }
 
-    // Across the top: the library, the sleep timer and leveling, and the way
-    // back to the window.
-    RowLayout {
-        anchors.top: parent.top
+    // The name, set large: what's playing, the track, who and where from,
+    // then the progress and the controls.
+    ColumnLayout {
+        id: credits
+        width: cinema.textWidth
+        x: cinema.wide ? cinema.margin : (cinema.width - width) / 2
+        y: cinema.wide ? cinema.bars + (cinema.pictureHeight - height) / 2
+                       : cinema.stackTop + cinema.coverSize + cinema.gap
+        spacing: 0
+
+        readonly property int align: cinema.wide ? Text.AlignLeft : Text.AlignHCenter
+
+        // Each line rises into place in turn as the view opens, and the
+        // name again when the track changes.
+        component Rise: Item {
+            property real from: 0
+            property bool arrives: false
+            readonly property real progress: cinema.stage(cinema.reveal, from, from + 0.5)
+                                             * (arrives ? cinema.arrival : 1)
+            opacity: progress
+            transform: Translate { y: (1 - progress) * cinema.big(26) }
+        }
+
+        Rise {
+            from: 0.3
+            Layout.fillWidth: true
+            implicitHeight: eyebrow.implicitHeight
+
+            RowLayout {
+                id: eyebrow
+                width: Math.min(implicitWidth, parent.width)
+                x: cinema.wide ? 0 : (parent.width - width) / 2
+                spacing: cinema.big(10)
+
+                PlayingBars {
+                    Layout.preferredWidth: 15
+                    Layout.preferredHeight: 12
+                    running: backend.playing && cinema.visible
+                    color: cinema.tint
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: (backend.playing ? qsTr("Now playing") : qsTr("Paused"))
+                          + (backend.queueSize > 1 ? "   ·   " + qsTr("%1 of %2").arg(cinema.count(backend.queuePosition + 1))
+                                                                                .arg(cinema.count(backend.queueSize))
+                                                   : "")
+                    color: cinema.tint
+                    font.pixelSize: cinema.big(12)
+                    font.weight: Font.DemiBold
+                    font.letterSpacing: cinema.big(3)
+                    font.capitalization: Font.AllUppercase
+                    elide: Text.ElideRight
+                }
+            }
+        }
+
+        Rise {
+            from: 0.38
+            arrives: true
+            Layout.fillWidth: true
+            Layout.topMargin: cinema.big(18)
+            implicitHeight: title.implicitHeight
+
+            Label {
+                id: title
+                objectName: "cinemaTitle"
+                width: parent.width
+                horizontalAlignment: credits.align
+                text: backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing")
+                color: cinema.ink
+                // Long names step down a size rather than run to three lines.
+                readonly property int size: cinema.big(cinema.wide ? (text.length > 34 ? 56 : 76) : (text.length > 28 ? 40 : 54))
+                font.pixelSize: size
+                font.weight: Font.Bold
+                font.letterSpacing: -size * 0.025
+                lineHeight: 1.02
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
+        }
+
+        Rise {
+            from: 0.46
+            arrives: true
+            Layout.fillWidth: true
+            Layout.topMargin: cinema.big(18)
+            implicitHeight: byline.implicitHeight
+            visible: byline.text !== ""
+
+            Label {
+                id: byline
+                width: parent.width
+                horizontalAlignment: credits.align
+                text: backend.currentArtist
+                color: Qt.alpha(cinema.ink, 0.9)
+                font.pixelSize: cinema.big(24)
+                font.weight: Font.Medium
+                elide: Text.ElideRight
+            }
+        }
+        Rise {
+            from: 0.5
+            arrives: true
+            Layout.fillWidth: true
+            Layout.topMargin: cinema.big(6)
+            implicitHeight: album.implicitHeight
+            visible: album.text !== ""
+
+            Label {
+                id: album
+                width: parent.width
+                horizontalAlignment: credits.align
+                text: backend.currentAlbum
+                color: cinema.dim
+                font.pixelSize: cinema.big(17)
+                elide: Text.ElideRight
+            }
+        }
+
+        // The progress and the controls. Timelines and playback controls
+        // read left to right in every language.
+        Rise {
+            from: 0.56
+            Layout.fillWidth: true
+            Layout.topMargin: cinema.big(44)
+            implicitHeight: controls.implicitHeight
+            LayoutMirroring.enabled: false
+            LayoutMirroring.childrenInherit: true
+
+            ColumnLayout {
+                id: controls
+                width: parent.width
+                spacing: 0
+                opacity: cinema.idle ? 0 : 1
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 500 } }
+
+                Slider {
+                    id: seek
+                    objectName: "cinemaSeek"
+                    Layout.fillWidth: true
+                    focusPolicy: Qt.NoFocus
+                    hoverEnabled: true
+                    padding: 0
+                    implicitHeight: cinema.big(22)
+                    from: 0
+                    to: Math.max(1, backend.duration)
+                    value: backend.position
+                    enabled: backend.duration > 0
+                    onMoved: backend.seek(value)
+                    readonly property bool active: enabled && (hovered || pressed)
+
+                    background: Item {
+                        y: (seek.height - height) / 2
+                        width: seek.width
+                        height: seek.active ? 6 : 4
+                        Behavior on height { NumberAnimation { duration: 140 } }
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: height / 2
+                            color: Qt.alpha(cinema.ink, 0.18)
+                        }
+                        Rectangle {
+                            width: seek.visualPosition * parent.width
+                            height: parent.height
+                            radius: height / 2
+                            color: cinema.tint
+                        }
+                    }
+                    handle: Rectangle {
+                        x: seek.visualPosition * seek.width - width / 2
+                        y: (seek.height - height) / 2
+                        width: cinema.big(14)
+                        height: width
+                        radius: width / 2
+                        color: cinema.ink
+                        opacity: seek.active ? 1 : 0
+                        scale: seek.pressed ? 1.2 : 1
+                        Behavior on opacity { NumberAnimation { duration: 140 } }
+                        Behavior on scale { NumberAnimation { duration: 100 } }
+                    }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.topMargin: cinema.big(6)
+                    Label {
+                        Layout.fillWidth: true
+                        text: cinema.clock(backend.position)
+                        color: cinema.dim
+                        font.pixelSize: cinema.big(13)
+                        font.features: { "tnum": 1 }
+                    }
+                    Label {
+                        text: backend.duration > 0 ? "−" + cinema.clock(backend.duration - backend.position) : ""
+                        color: cinema.dim
+                        font.pixelSize: cinema.big(13)
+                        font.features: { "tnum": 1 }
+                    }
+                }
+
+                RowLayout {
+                    Layout.topMargin: cinema.big(22)
+                    Layout.alignment: cinema.wide ? Qt.AlignLeft : Qt.AlignHCenter
+                    spacing: cinema.big(14)
+
+                    // The play button, filled with the cover's color.
+                    AbstractButton {
+                        id: play
+                        objectName: "cinemaPlay"
+                        Layout.preferredWidth: cinema.big(74)
+                        Layout.preferredHeight: cinema.big(74)
+                        focusPolicy: Qt.NoFocus
+                        hoverEnabled: true
+                        scale: pressed ? 0.93 : hovered ? 1.06 : 1
+                        Behavior on scale { NumberAnimation { duration: 120; easing.type: Easing.OutQuad } }
+                        onClicked: backend.togglePlay()
+                        ToolTip.visible: hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: qsTr("Play or pause (Space)")
+
+                        background: Rectangle {
+                            radius: width / 2
+                            color: cinema.tint
+                            layer.enabled: true
+                            layer.effect: MultiEffect {
+                                shadowEnabled: true
+                                shadowColor: cinema.tint
+                                shadowBlur: 1
+                                shadowOpacity: play.hovered ? 0.75 : 0.45
+                                shadowVerticalOffset: 0
+                            }
+                        }
+                        contentItem: Item {
+                            Glyph {
+                                anchors.centerIn: parent
+                                glyph: backend.playing ? "pause" : "play"
+                                size: cinema.big(30)
+                                color: Qt.hsla(cinema.tint.hslHue, 0.35, 0.1, 1)
+                            }
+                        }
+                    }
+
+                    component Control: IconButton {
+                        icon.color: hovered ? cinema.ink : Qt.alpha(cinema.ink, 0.82)
+                        Material.foreground: cinema.ink
+                    }
+
+                    Control {
+                        glyph: "previous"
+                        size: cinema.big(30)
+                        tip: qsTr("Previous (P)")
+                        onClicked: backend.previous()
+                    }
+                    Control {
+                        glyph: "next"
+                        size: cinema.big(30)
+                        tip: qsTr("Next (N)")
+                        onClicked: backend.next()
+                    }
+                    Rectangle {
+                        Layout.preferredWidth: 1
+                        Layout.preferredHeight: cinema.big(26)
+                        Layout.leftMargin: cinema.big(6)
+                        Layout.rightMargin: cinema.big(6)
+                        color: Qt.alpha(cinema.ink, 0.2)
+                    }
+                    Control {
+                        glyph: "shuffle"
+                        size: cinema.big(21)
+                        icon.color: backend.shuffle ? cinema.tint : cinema.faint
+                        tip: qsTr("Shuffle (S)")
+                        onClicked: backend.shuffle = !backend.shuffle
+                    }
+                    Control {
+                        glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
+                        size: cinema.big(21)
+                        icon.color: backend.repeat !== 0 ? cinema.tint : cinema.faint
+                        tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
+                           : backend.repeat === 1 ? qsTr("Repeating the library (R)")
+                           : qsTr("Repeat (R)")
+                        onClicked: backend.cycleRepeat()
+                    }
+                }
+            }
+        }
+    }
+
+    // The black bars, which close in as the view opens.
+    Rectangle {
+        id: topBar
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.margins: cinema.px(20)
+        y: -height * (1 - cinema.stage(cinema.reveal, 0, 0.45))
+        height: cinema.bars
+        color: "black"
+    }
+    Rectangle {
+        id: bottomBar
+        anchors.left: parent.left
+        anchors.right: parent.right
+        y: cinema.height - height * cinema.stage(cinema.reveal, 0, 0.45)
+        height: cinema.bars
+        color: "black"
+    }
+
+    // While the controls are away, a hairline of progress along the
+    // bottom bar's edge.
+    Rectangle {
+        anchors.left: parent.left
+        anchors.bottom: bottomBar.top
+        height: 2
+        width: parent.width * (backend.duration > 0 ? backend.position / backend.duration : 0)
+        color: cinema.tint
+        opacity: cinema.idle ? 0.9 : 0
+        Behavior on opacity { NumberAnimation { duration: 600 } }
+    }
+
+    component Chrome: IconButton {
+        icon.color: hovered ? cinema.ink : cinema.dim
+        Material.foreground: cinema.ink
+    }
+
+    // In the top bar: the time and the library; the sleep timer, leveling,
+    // and the way back to the window.
+    RowLayout {
+        anchors.verticalCenter: topBar.verticalCenter
+        anchors.left: parent.left
+        anchors.right: parent.right
         anchors.leftMargin: cinema.margin / 2
         anchors.rightMargin: cinema.margin / 2
         spacing: 4
-        opacity: cinema.chrome
+        opacity: cinema.idle ? 0 : cinema.stage(cinema.reveal, 0.45, 0.9)
         visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 400 } }
+        Behavior on opacity { NumberAnimation { duration: 500 } }
 
-        Glyph {
-            glyph: "music"
-            size: 16
-            color: cinema.secondary
+        Label {
+            id: now
+            property date time: new Date()
+            text: Qt.locale().toString(time, Qt.locale().timeFormat(Locale.ShortFormat))
+            color: cinema.ink
+            font.pixelSize: cinema.px(14)
+            font.weight: Font.DemiBold
+            font.features: { "tnum": 1 }
+            Timer {
+                interval: 5000
+                running: cinema.visible
+                repeat: true
+                triggeredOnStart: true
+                onTriggered: now.time = new Date()
+            }
+        }
+        Rectangle {
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: cinema.px(14)
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            color: Qt.alpha(cinema.ink, 0.25)
         }
         Label {
             Layout.fillWidth: true
-            Layout.leftMargin: 6
             horizontalAlignment: Text.AlignLeft
             text: backend.libraryName
-            color: cinema.secondary
+            color: cinema.dim
             font.pixelSize: cinema.px(13)
             elide: Text.ElideRight
         }
         Label {
             visible: backend.sleepMinutes !== 0
             text: cinema.sleepLabel
-            color: theme.accent
+            color: cinema.tint
             font.pixelSize: cinema.px(12)
             font.bold: true
         }
-        IconButton {
+        Chrome {
             glyph: "sleep"
             size: 18
-            icon.color: backend.sleepMinutes !== 0 ? theme.accent : cinema.secondary
+            icon.color: backend.sleepMinutes !== 0 ? cinema.tint : hovered ? cinema.ink : cinema.dim
             tip: cinema.sleepTip
             onClicked: backend.cycleSleep()
         }
-        IconButton {
+        Chrome {
             glyph: "gain"
             size: 18
-            icon.color: backend.replayGain !== 0 ? theme.accent : cinema.secondary
+            icon.color: backend.replayGain !== 0 ? cinema.tint : hovered ? cinema.ink : cinema.dim
             tip: cinema.gainTip
             onClicked: backend.cycleReplayGain()
         }
-        IconButton {
+        Chrome {
             objectName: "cinemaClose"
             Layout.leftMargin: 6
             glyph: "fullscreen-exit"
             size: 20
-            icon.color: theme.foreground
             tip: qsTr("Leave full screen (Esc)")
             onClicked: cinema.closeRequested()
         }
     }
 
-    // The cover beside its name and the controls when the screen is wide,
-    // above them when it isn't.
-    GridLayout {
-        id: stage
-        anchors.centerIn: parent
-        anchors.verticalCenterOffset: cinema.wide ? 0 : -cinema.big(8)
-        columns: cinema.wide ? 2 : 1
-        columnSpacing: cinema.wide ? Math.min(cinema.big(80), cinema.width * 0.05) : 0
-        rowSpacing: cinema.big(32)
-        scale: cinema.shown ? 1 : 0.96
-        Behavior on scale { NumberAnimation { duration: 420; easing.type: Easing.OutCubic } }
-
-        // The cover, over a glow of its own colors; it settles back a
-        // little while paused.
-        Item {
-            Layout.preferredWidth: cinema.coverSize
-            Layout.preferredHeight: cinema.coverSize
-            Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
-
-            MultiEffect {
-                anchors.centerIn: parent
-                width: parent.width * 0.92
-                height: parent.height * 0.92
-                source: glowArt
-                // Room around it for the glow to spread and fade.
-                autoPaddingEnabled: true
-                blurEnabled: true
-                blur: 1.0
-                blurMax: 64
-                blurMultiplier: 2.5
-                saturation: 0.6
-                brightness: theme.light ? 0 : 0.1
-                opacity: glowArt.status === Image.Ready && backend.artUrl !== "" ? (theme.light ? 0.55 : 0.75) : 0
-                scale: art.scale
-                Behavior on opacity { NumberAnimation { duration: 600 } }
-            }
-            Image {
-                id: glowArt
-                anchors.fill: parent
-                source: backend.artUrl
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                sourceSize: Qt.size(64, 64)
-                visible: false
-            }
-
-            Item {
-                id: art
-                anchors.fill: parent
-                scale: backend.playing ? 1 : 0.93
-                Behavior on scale { NumberAnimation { duration: 520; easing.type: Easing.OutBack; easing.overshoot: 1.2 } }
-
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    shadowEnabled: true
-                    shadowColor: "black"
-                    shadowBlur: 1.0
-                    shadowOpacity: theme.light ? 0.3 : 0.55
-                    shadowVerticalOffset: cinema.big(18)
-                }
-
-                CoverArt {
-                    objectName: "cinemaArt"
-                    anchors.fill: parent
-                    source: backend.artUrl
-                    radius: theme.radius > 0 ? Math.max(theme.radius, 10) : 0
-                }
-            }
-        }
-
-        ColumnLayout {
-            Layout.preferredWidth: cinema.infoWidth
-            Layout.maximumWidth: cinema.infoWidth
-            Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
-            spacing: 0
-
-            readonly property int align: cinema.wide ? Text.AlignLeft : Text.AlignHCenter
-
-            Label {
-                Layout.fillWidth: true
-                horizontalAlignment: parent.align
-                text: (backend.playing ? qsTr("Now playing") : qsTr("Paused"))
-                      + (backend.queueSize > 1 ? "  ·  " + qsTr("%1 of %2").arg(cinema.count(backend.queuePosition + 1))
-                                                                           .arg(cinema.count(backend.queueSize))
-                                               : "")
-                color: theme.accent
-                font.pixelSize: cinema.big(12)
-                font.bold: true
-                font.letterSpacing: 1.6
-                font.capitalization: Font.AllUppercase
-                elide: Text.ElideRight
-            }
-            Label {
-                objectName: "cinemaTitle"
-                Layout.fillWidth: true
-                Layout.topMargin: cinema.big(10)
-                horizontalAlignment: parent.align
-                text: backend.currentPath !== "" ? backend.currentTitle : qsTr("Nothing playing")
-                color: theme.foreground
-                font.pixelSize: cinema.big(cinema.wide ? 44 : 34)
-                font.weight: Font.Bold
-                font.letterSpacing: -0.5
-                lineHeight: 1.05
-                wrapMode: Text.WordWrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-            }
-            Label {
-                Layout.fillWidth: true
-                Layout.topMargin: cinema.big(10)
-                horizontalAlignment: parent.align
-                visible: text !== ""
-                text: backend.currentArtist
-                color: Qt.alpha(theme.foreground, 0.88)
-                font.pixelSize: cinema.big(20)
-                elide: Text.ElideRight
-            }
-            Label {
-                Layout.fillWidth: true
-                Layout.topMargin: cinema.big(4)
-                horizontalAlignment: parent.align
-                visible: text !== ""
-                text: backend.currentAlbum
-                color: cinema.secondary
-                font.pixelSize: cinema.big(15)
-                elide: Text.ElideRight
-            }
-
-            // The progress, which stays while the rest steps back. Timelines
-            // and playback controls read left to right in every language.
-            SeekBar {
-                objectName: "cinemaSeek"
-                Layout.fillWidth: true
-                Layout.topMargin: cinema.big(34)
-                // The track lines up with the text; its padding hangs out.
-                Layout.leftMargin: -leftPadding
-                Layout.rightMargin: -rightPadding
-                LayoutMirroring.enabled: false
-                from: 0
-                to: Math.max(1, backend.duration)
-                value: backend.position
-                enabled: backend.duration > 0
-                onMoved: backend.seek(value)
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                LayoutMirroring.enabled: false
-                LayoutMirroring.childrenInherit: true
-                Label {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignLeft
-                    text: cinema.clock(backend.position)
-                    color: cinema.secondary
-                    font.pixelSize: cinema.big(12)
-                    font.features: { "tnum": 1 }
-                }
-                Label {
-                    horizontalAlignment: Text.AlignRight
-                    text: backend.duration > 0 ? "−" + cinema.clock(backend.duration - backend.position) : ""
-                    color: cinema.secondary
-                    font.pixelSize: cinema.big(12)
-                    font.features: { "tnum": 1 }
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.topMargin: cinema.big(18)
-                LayoutMirroring.enabled: false
-                LayoutMirroring.childrenInherit: true
-                spacing: cinema.big(10)
-                opacity: cinema.idle ? 0.0 : 1
-                Behavior on opacity { NumberAnimation { duration: 400 } }
-
-                IconButton {
-                    glyph: "shuffle"
-                    size: Math.round(20 * cinema.zoom)
-                    icon.color: backend.shuffle ? theme.accent : cinema.secondary
-                    tip: qsTr("Shuffle (S)")
-                    onClicked: backend.shuffle = !backend.shuffle
-                }
-                Item { Layout.fillWidth: true }
-                IconButton {
-                    glyph: "previous"
-                    size: Math.round(28 * cinema.zoom)
-                    tip: qsTr("Previous (P)")
-                    onClicked: backend.previous()
-                }
-                RoundButton {
-                    objectName: "cinemaPlay"
-                    Layout.preferredWidth: cinema.big(76)
-                    Layout.preferredHeight: cinema.big(76)
-                    Layout.leftMargin: cinema.big(10)
-                    Layout.rightMargin: cinema.big(10)
-                    highlighted: true
-                    focusPolicy: Qt.NoFocus
-                    Material.elevation: 0
-                    icon.source: backend.playing ? "qrc:/icons/pause.svg" : "qrc:/icons/play.svg"
-                    icon.width: Math.round(30 * cinema.zoom)
-                    icon.height: Math.round(30 * cinema.zoom)
-                    icon.color: theme.accentForeground
-                    scale: pressed ? 0.94 : hovered ? 1.05 : 1
-                    Behavior on scale { NumberAnimation { duration: 100 } }
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Play or pause (Space)")
-                    onClicked: backend.togglePlay()
-                }
-                IconButton {
-                    glyph: "next"
-                    size: Math.round(28 * cinema.zoom)
-                    tip: qsTr("Next (N)")
-                    onClicked: backend.next()
-                }
-                Item { Layout.fillWidth: true }
-                IconButton {
-                    glyph: backend.repeat === 2 ? "repeat-one" : "repeat"
-                    size: Math.round(20 * cinema.zoom)
-                    icon.color: backend.repeat !== 0 ? theme.accent : cinema.secondary
-                    tip: backend.repeat === 2 ? qsTr("Repeating this track (R)")
-                       : backend.repeat === 1 ? qsTr("Repeating the library (R)")
-                       : qsTr("Repeat (R)")
-                    onClicked: backend.cycleRepeat()
-                }
-            }
-        }
-    }
-
-    // Along the bottom: what plays next, and the volume.
+    // In the bottom bar: what plays next, and the volume.
     RowLayout {
-        anchors.bottom: parent.bottom
+        anchors.verticalCenter: bottomBar.verticalCenter
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.margins: cinema.px(22)
         anchors.leftMargin: cinema.margin / 2
         anchors.rightMargin: cinema.margin / 2
-        spacing: 12
-        opacity: cinema.chrome
+        spacing: 10
+        opacity: cinema.idle ? 0 : cinema.stage(cinema.reveal, 0.45, 0.9)
         visible: opacity > 0
-        Behavior on opacity { NumberAnimation { duration: 400 } }
+        Behavior on opacity { NumberAnimation { duration: 500 } }
 
         // Row 1 of the queue is the next track. Row 0 takes no room, so
         // the view makes only the row it shows.
         ListView {
             objectName: "cinemaNext"
             Layout.fillWidth: true
-            Layout.preferredHeight: cinema.px(40)
+            Layout.preferredHeight: cinema.px(22)
             interactive: false
             cacheBuffer: 0
             clip: true
             model: backend.upNext
             visible: backend.upNext.count > 1
-            delegate: ColumnLayout {
+            delegate: RowLayout {
                 required property int index
                 required property string title
                 required property string subtitle
                 width: ListView.view.width
-                height: index === 1 ? implicitHeight : 0
+                height: index === 1 ? cinema.px(22) : 0
                 visible: index === 1
-                spacing: 1
+                spacing: 10
 
                 Label {
-                    Layout.fillWidth: true
-                    horizontalAlignment: Text.AlignLeft
                     text: qsTr("Next")
-                    color: cinema.secondary
+                    color: cinema.tint
                     font.pixelSize: cinema.px(11)
                     font.bold: true
-                    font.letterSpacing: 1.2
+                    font.letterSpacing: 2
                     font.capitalization: Font.AllUppercase
                 }
                 Label {
                     Layout.fillWidth: true
-                    Layout.maximumWidth: cinema.width * 0.45
+                    Layout.maximumWidth: cinema.width * 0.5
                     horizontalAlignment: Text.AlignLeft
-                    text: subtitle !== "" ? title + "  —  " + subtitle : title
-                    color: Qt.alpha(theme.foreground, 0.85)
+                    text: subtitle !== "" ? title + "  ·  " + subtitle : title
+                    color: cinema.dim
                     font.pixelSize: cinema.px(13)
                     elide: Text.ElideRight
                 }
@@ -550,19 +960,49 @@ Rectangle {
             Layout.fillWidth: true
             visible: backend.upNext.count <= 1
         }
-        IconButton {
+        Chrome {
             glyph: backend.muted || backend.volume === 0 ? "mute" : "volume"
             size: 18
-            icon.color: cinema.secondary
             tip: qsTr("Mute (M)")
             onClicked: backend.muted = !backend.muted
         }
-        SeekBar {
-            Layout.preferredWidth: cinema.px(140)
+        Slider {
+            id: volume
+            Layout.preferredWidth: cinema.px(130)
+            focusPolicy: Qt.NoFocus
+            hoverEnabled: true
+            padding: 0
+            implicitHeight: 20
             from: 0
             to: 1
             value: backend.muted ? 0 : backend.volume
             onMoved: backend.volume = value
+            background: Item {
+                y: (volume.height - height) / 2
+                width: volume.width
+                height: 3
+                Rectangle {
+                    anchors.fill: parent
+                    radius: height / 2
+                    color: Qt.alpha(cinema.ink, 0.2)
+                }
+                Rectangle {
+                    width: volume.visualPosition * parent.width
+                    height: parent.height
+                    radius: height / 2
+                    color: volume.hovered || volume.pressed ? cinema.tint : cinema.dim
+                }
+            }
+            handle: Rectangle {
+                x: volume.visualPosition * volume.width - width / 2
+                y: (volume.height - height) / 2
+                width: 12
+                height: 12
+                radius: 6
+                color: cinema.ink
+                opacity: volume.hovered || volume.pressed ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 140 } }
+            }
         }
     }
 }
