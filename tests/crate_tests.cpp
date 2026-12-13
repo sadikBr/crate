@@ -263,6 +263,15 @@ private slots:
         QVERIFY(!folders.contains(root + "/.hidden"));
     }
 
+    void namesSortInNaturalOrder() {
+        QStringList names{"10 Ten", "2 Two", "b", "A", "002 Al-Baqarah", "1 One", "١٠ عشرة", "٢ اثنان", "Track 9", "track 10"};
+        std::sort(names.begin(), names.end(), [](const QString &a, const QString &b) { return Library::naturalCompare(a, b) < 0; });
+        QCOMPARE(names, QStringList({"1 One", "002 Al-Baqarah", "2 Two", "٢ اثنان", "10 Ten", "١٠ عشرة", "A", "b", "Track 9",
+                                     "track 10"}));
+        QCOMPARE(Library::naturalCompare("Song", "song"), -Library::naturalCompare("song", "Song"));
+        QVERIFY(Library::naturalCompare("Song", "song") != 0);
+    }
+
     void scanOfAMissingFolderIsEmpty() {
         QTemporaryDir dir;
         QVERIFY(Library::scan(dir.filePath("nope")).isEmpty());

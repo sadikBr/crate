@@ -21,16 +21,7 @@ struct Folder {
     int total = 0;
 };
 
-// Natural order, so "2 Song" comes before "10 Song", and case doesn't split
-// the list in two.
-QCollator naturalOrder() {
-    QCollator collator;
-    collator.setNumericMode(true);
-    collator.setCaseSensitivity(Qt::CaseInsensitive);
-    return collator;
-}
-
-Folder walk(const QFileInfo &info, QSet<QString> &visited, const QCollator &order, QStringList *folders) {
+Folder walk(const QFileInfo &info, QSet<QString> &visited, QStringList *folders) {
     Folder folder{info.fileName(), info.absoluteFilePath(), {}, {}, 0};
     // A symlink back up the tree would otherwise be walked forever.
     const QString canonical = info.canonicalFilePath();
@@ -43,7 +34,7 @@ Folder walk(const QFileInfo &info, QSet<QString> &visited, const QCollator &orde
     const QFileInfoList entries = QDir(folder.path).entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QFileInfo &entry : entries) {
         if (entry.isDir()) {
-            Folder sub = walk(entry, visited, order, folders);
+            Folder sub = walk(entry, visited, folders);
             if (sub.total > 0) {
                 folder.total += sub.total;
                 folder.subfolders.push_back(std::move(sub));
@@ -55,10 +46,10 @@ Folder walk(const QFileInfo &info, QSet<QString> &visited, const QCollator &orde
     folder.total += folder.files.size();
 
     std::sort(folder.files.begin(), folder.files.end(), [&](const QString &a, const QString &b) {
-        return order.compare(QFileInfo(a).fileName(), QFileInfo(b).fileName()) < 0;
+        return Library::naturalCompare(QFileInfo(a).fileName(), QFileInfo(b).fileName()) < 0;
     });
     std::sort(folder.subfolders.begin(), folder.subfolders.end(),
-              [&](const Folder &a, const Folder &b) { return order.compare(a.name, b.name) < 0; });
+              [&](const Folder &a, const Folder &b) { return Library::naturalCompare(a.name, b.name) < 0; });
     return folder;
 }
 
@@ -72,6 +63,52 @@ void flatten(Folder &folder, int parent, int depth, LibraryTree &tree) {
 }
 
 } // namespace
+
+int Library::naturalCompare(const QString &a, const QString &b) {
+    thread_local const QCollator text = [] {
+        QCollator collator;
+        collator.setCaseSensitivity(Qt::CaseInsensitive);
+        return collator;
+    }();
+    // The end of the run of digits, or of other characters, from i.
+    const auto run = [](const QString &s, qsizetype i) {
+        const bool digits = s[i].isDigit();
+        while (i < s.size() && s[i].isDigit() == digits)
+            ++i;
+        return i;
+    };
+    qsizetype i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        const qsizetype endA = run(a, i), endB = run(b, j);
+        int order = 0;
+        if (a[i].isDigit() != b[j].isDigit()) {
+            // A number comes before words, in whichever script.
+            order = a[i].isDigit() ? -1 : 1;
+        } else if (a[i].isDigit()) {
+            // As numbers, in any script's digits: leading zeros aside, the
+            // longer is the larger, then digit by digit.
+            while (i < endA - 1 && a[i].digitValue() == 0)
+                ++i;
+            while (j < endB - 1 && b[j].digitValue() == 0)
+                ++j;
+            if (endA - i != endB - j)
+                order = endA - i < endB - j ? -1 : 1;
+            for (qsizetype k = 0; order == 0 && k < endA - i; ++k)
+                order = a[i + k].digitValue() - b[j + k].digitValue();
+        } else {
+            order = text.compare(QStringView(a).sliced(i, endA - i), QStringView(b).sliced(j, endB - j));
+        }
+        if (order != 0)
+            return order < 0 ? -1 : 1;
+        i = endA;
+        j = endB;
+    }
+    if (i < a.size() || j < b.size())
+        return i < a.size() ? 1 : -1;
+    // The same but for case or leading zeros: still one order, every time.
+    const int whole = text.compare(a, b);
+    return whole != 0 ? whole : QString::compare(a, b);
+}
 
 bool Library::isAudio(const QString &fileName) {
     static const QSet<QString> extensions{"mp3", "flac", "ogg", "oga", "opus", "m4a", "aac", "wav", "aif",
@@ -155,7 +192,7 @@ LibraryTree Library::scan(const QString &root, QStringList *folders) {
     if (!info.isDir() || !info.isReadable())
         return {};
     QSet<QString> visited;
-    Folder folder = walk(info, visited, naturalOrder(), folders);
+    Folder folder = walk(info, visited, folders);
     // The root keeps the name the user knows it by, even when it is "/".
     if (folder.name.isEmpty())
         folder.name = info.absoluteFilePath();

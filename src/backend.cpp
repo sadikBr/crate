@@ -1,7 +1,6 @@
 #include "backend.h"
 
 #include <QAudioOutput>
-#include <QCollator>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -387,16 +386,13 @@ QStringList Backend::sorted(const QStringList &paths) const {
         return TrackModel::inAlbumOrder(paths, m_info);
     QStringList order = paths;
     if (m_sort == SortTitle) {
-        QCollator collator;
-        collator.setNumericMode(true);
-        collator.setCaseSensitivity(Qt::CaseInsensitive);
         QHash<QString, QString> titles;
         for (const QString &path : paths) {
             const QString tagged = m_info->tags(path).title;
             titles.insert(path, tagged.isEmpty() ? TrackModel::titleOf(path) : tagged);
         }
         std::stable_sort(order.begin(), order.end(), [&](const QString &a, const QString &b) {
-            return collator.compare(titles[a], titles[b]) < 0;
+            return Library::naturalCompare(titles[a], titles[b]) < 0;
         });
     } else if (m_sort == SortLength) {
         // Shortest first; those not measured yet go last.

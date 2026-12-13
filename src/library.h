@@ -31,6 +31,11 @@ struct ScanResult {
 
 namespace Library {
 bool isAudio(const QString &fileName);
+// Natural order, so "2 Song" comes before "10 Song" and "٢" before "١٠", and
+// case doesn't split the list in two: negative, zero or positive, as
+// QString::compare. Numbers are compared here rather than by the collator's
+// numeric mode, which a Qt built without ICU doesn't have. Safe on any thread.
+int naturalCompare(const QString &a, const QString &b);
 // Walks the folder on whatever thread calls it. Hidden folders and files are
 // skipped, and a folder with no audio anywhere below it is left out, so cover
 // art and scans folders don't clutter the tree.
